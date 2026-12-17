@@ -855,7 +855,28 @@ impl Game<'_> {
     }
 
     /// A touch event; true when it was taken (the caller passes the rest on).
+    ///
+    /// Horizon PE: whatever took the end of a finger, the touch controls let go of it after:
+    /// an end they did not hear (a screen, the hub or a hotbar slide took it) left the Attack
+    /// button or the hold that breaks blocks on for good.
     pub(super) fn touch_event(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        id: WindowId,
+        event: &WindowEvent,
+    ) -> bool {
+        let taken = self.touch_event_taken(event_loop, id, event);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let WindowEvent::Touch(t) = event
+            && matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled)
+        {
+            self.mobile.controls.release_pointer(t.id);
+            self.android_custom_events();
+        }
+        taken
+    }
+
+    fn touch_event_taken(
         &mut self,
         event_loop: &dyn EventLoopCtl,
         id: WindowId,

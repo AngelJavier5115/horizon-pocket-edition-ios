@@ -525,6 +525,20 @@ impl TouchControls {
         }
         false
     }
+    /// Horizon PE: a finger has ended: let go of whatever it held in the controls, whichever
+    /// part of the game took its end event (a screen, the hub, a hotbar slide). An end the
+    /// controls never heard left the Attack button, or the hold on the world that breaks blocks,
+    /// down for good: on servers the character kept attacking and breaking until an inventory
+    /// was opened and closed (which clears every finger). Nothing happens when the controls
+    /// already let go of the finger, as they do for an end they hear.
+    pub fn release_pointer(&mut self, id: u64) {
+        if self.custom_fingers.contains_key(&id) {
+            self.custom_update(id, [0.0; 2], false, true);
+        }
+        self.passthrough_fingers.remove(&id);
+        self.zoom_release(id);
+        self.fingers.remove(&id);
+    }
     pub fn tap(&mut self, button: Button) {
         self.pending.set(button, true);
     }
@@ -2993,6 +3007,49 @@ mod tests {
         t.update(4, point, false, true);
         assert!(!t.poll_state().held(Button::LeftStick));
     }
+    /// Horizon PE: a finger that ended where the controls did not hear it (a screen, the hub, a
+    /// hotbar slide took the end) is let go of all the same: the Attack button it held and the
+    /// hold on the world it made, which breaks blocks, stop; another finger's stay as they are.
+    #[test]
+    fn a_finger_that_ended_elsewhere_is_let_go_of() {
+        let mut touch = TouchControls::default();
+        touch.settings.mode = Mode::Tap;
+        touch.settings.split_controls = false;
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        let on_world = [0.88, 0.2];
+        touch
+            .fingers
+            .insert(1, (Role::Button(Button::RightTrigger), [0.9, 0.8]));
+        touch.fingers.insert(
+            2,
+            (
+                Role::Look {
+                    start: on_world,
+                    since: long_ago,
+                    dragged: false,
+                    held_use: false,
+                    committed: false,
+                },
+                on_world,
+            ),
+        );
+        assert!(touch.attack_button_held());
+        assert_eq!(touch.poll_state().triggers[1], 1.0);
+        // The Attack finger's end goes to something else: the button is let go of, and the
+        // other finger's hold on the world goes on.
+        touch.release_pointer(1);
+        assert!(!touch.attack_button_held());
+        assert_eq!(touch.poll_state().triggers[1], 1.0, "the hold on the world");
+        // Then that finger's: nothing is held.
+        touch.release_pointer(2);
+        assert_eq!(touch.poll_state().triggers, [0.0; 2]);
+        assert!(!touch.holding && touch.fingers.is_empty());
+        // A finger the controls never had, or already let go of: nothing to do.
+        touch.release_pointer(2);
+        touch.release_pointer(9);
+        assert!(touch.fingers.is_empty());
+    }
+
     #[test]
     fn global_button_scale_changes_hit_geometry_without_rewriting_saved_layouts() {
         let mut touch = TouchControls::default();
