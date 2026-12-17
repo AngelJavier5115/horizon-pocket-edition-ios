@@ -1,0 +1,106 @@
+format_version: '26'
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+
+workflows:
+  horizon_ipa:
+    title: Build unsigned Horizon PE IPA
+    description: Build Horizon PE for iPhone on Bitrise macOS without code signing.
+    envs:
+    - IOS_TARGET: aarch64-apple-ios
+    steps:
+    - git-clone@8: {}
+    - script@1:
+        title: Build Rust game, prepare assets, and package IPA
+        inputs:
+        - content: |-
+            set -euo pipefail
+            cd "$BITRISE_SOURCE_DIR"
+            export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+            echo "== Apple toolchain =="
+            bash tools/ci/ios-toolchain.sh
+
+            echo "== Rust toolchain =="
+            if ! command -v rustup >/dev/null 2>&1; then
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+              export PATH="$HOME/.cargo/bin:$PATH"
+            fi
+            bash tools/ci/rustup_install.sh --profile minimal --component clippy --target "$IOS_TARGET"
+            rustc --version
+
+            echo "== Build Horizon game =="
+            export HORIZON_IOS_PUBLIC=1
+            export HORIZON_IOS_BUILD_COMMIT="${BITRISE_GIT_COMMIT:-$(git rev-parse HEAD)}"
+            cargo build --release --keep-going --target "$IOS_TARGET" -p horizon-ios-game
+
+            echo "== Install Java 25 and XcodeGen =="
+            if ! /usr/libexec/java_home -v 25 >/dev/null 2>&1; then
+              brew install --cask temurin@25
+            fi
+            export JAVA_HOME="$(/usr/libexec/java_home -v 25)"
+            command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+            echo "== Prepare official game resources and iOS assets =="
+            mkdir -p .local/ios-cache/minecraft
+            image="$TMPDIR/starling-prep.sparseimage"
+            hdiutil create -size 16g -fs 'Case-sensitive APFS' -volname StarlingPrep -type SPARSE "$image" >/dev/null
+            hdiutil attach "$image" >/dev/null
+            cleanup() {
+              hdiutil detach /Volumes/StarlingPrep >/dev/null 2>&1 || true
+              rm -f "$image"
+            }
+            trap cleanup EXIT
+            python3 tools/ios_prepare.py --java-home "$JAVA_HOME" --minecraft .local/ios-cache/minecraft --work /Volumes/StarlingPrep/work
+            cleanup
+            trap - EXIT
+
+            echo "== Bundle unsigned iOS app =="
+            (cd packaging/ios && xcodegen generate)
+            HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonPE.xcodeproj \
+              -target HorizonPE -configuration Release -sdk iphoneos -arch arm64 \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO \
+              DEBUG_INFORMATION_FORMAT=dwarf \
+              CURRENT_PROJECT_VERSION="${BITRISE_BUILD_NUMBER:-1}" \
+              CONFIGURATION_BUILD_DIR="$BITRISE_SOURCE_DIR/build-ios" \
+              build > xcode-build.log 2>&1 || { tail -100 xcode-build.log; exit 1; }
+
+            app="$BITRISE_SOURCE_DIR/build-ios/HorizonPE.app"
+            test -d "$app" || { echo "HorizonPE.app was not produced"; exit 1; }
+            for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do
+              test -f "$app/assets/$asset" || { echo "Missing app asset: $asset"; exit 1; }
+            done
+            cmp -s "$app/HorizonPE" "target/$IOS_TARGET/release/horizon-ios-game" || {
+              echo "The app bundle does not contain the Rust game binary"; exit 1;
+            }
+
+            rm -rf game
+            mkdir -p game/Payload
+            cp -a "$app" game/Payload/
+            (cd game && zip -qry "$BITRISE_SOURCE_DIR/HorizonPE-iOS-unsigned.ipa" Payload)
+
+            echo "== Verify IPA does not contain Mojang game files =="
+            python3 - <<'PY'
+            import zipfile
+            path = 'HorizonPE-iOS-unsigned.ipa'
+            with zipfile.ZipFile(path) as ipa:
+                names = ipa.namelist()
+            def is_game_file(name):
+                if name.endswith(('.jar', 'asset-index.json')):
+                    return True
+                if name.startswith('Payload/HorizonPE.app/horizon-native-mods/'):
+                    return False
+                return name.endswith('.ogg') or '/minecraft/' in name
+            bad = [name for name in names if is_game_file(name)]
+            if bad:
+                raise SystemExit(f'IPA contains Mojang game files: {bad[:5]}')
+            print(f'Validated {len(names)} IPA entries; no Mojang game files found.')
+            PY
+
+            mkdir -p "$BITRISE_DEPLOY_DIR"
+            cp "$BITRISE_SOURCE_DIR/HorizonPE-iOS-unsigned.ipa" "$BITRISE_DEPLOY_DIR/"
+            ls -lh "$BITRISE_DEPLOY_DIR/HorizonPE-iOS-unsigned.ipa"
+    - deploy-to-bitrise-io@2: {}
+
+    meta:
+      bitrise.io:
+        stack: osx-xcode-latest-stable
