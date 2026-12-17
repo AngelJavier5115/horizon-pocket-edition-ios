@@ -34,6 +34,8 @@ workflows:
             python3 tools/patch_navi_ios.py
 
             echo "== Build Horizon game =="
+            # Keep Cargo/Clang aligned with the app minimum iOS version (project.yml: 16.0).
+            export IPHONEOS_DEPLOYMENT_TARGET=16.0
             export HORIZON_IOS_PUBLIC=1
             export HORIZON_IOS_VOICE_CHAT=1
             export HORIZON_IOS_BUILD_COMMIT="${BITRISE_GIT_COMMIT:-$(git rev-parse HEAD)}"
