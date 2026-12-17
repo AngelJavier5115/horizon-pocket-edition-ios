@@ -564,7 +564,7 @@ impl Game<'_> {
         let breaking = self.touch_mining_progress();
         // The mods' buttons (game/pocket/mod_keys.rs): in the editor while a mod they are for is
         // in the app, and there while one is on.
-        use super::mod_keys::{ADD_WAYPOINT, VOICE_MUTE, ZOOM};
+        use super::mod_keys::{ADD_WAYPOINT, VOICE_PTT, ZOOM};
         let zoom_mod = (self.mod_button_built(&ZOOM), self.mod_button_ready(&ZOOM));
         let waypoint_mod = (
             self.mod_button_built(&ADD_WAYPOINT),
