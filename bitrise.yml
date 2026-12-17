@@ -36,6 +36,11 @@ workflows:
             echo "== Build Horizon game =="
             # Keep Cargo/Clang aligned with the app minimum iOS version (project.yml: 16.0).
             export IPHONEOS_DEPLOYMENT_TARGET=16.0
+            # Rust's built-in aarch64-apple-ios target defaults to iOS 10.0;
+            # override the final linker minimum explicitly, and align C build scripts too.
+            export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-miphoneos-version-min=16.0"
+            export CFLAGS="-miphoneos-version-min=16.0 ${CFLAGS:-}"
+            export CFLAGS_aarch64_apple_ios="-miphoneos-version-min=16.0 ${CFLAGS_aarch64_apple_ios:-}"
             export HORIZON_IOS_PUBLIC=1
             export HORIZON_IOS_VOICE_CHAT=1
             export HORIZON_IOS_BUILD_COMMIT="${BITRISE_GIT_COMMIT:-$(git rev-parse HEAD)}"
