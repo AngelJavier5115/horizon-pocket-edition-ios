@@ -302,7 +302,7 @@ impl Default for TouchControls {
             projectile_crosshair: false,
             shield_available: false,
             voice_available: false,
-            voice_muted: false,
+            voice_muted: true,
             zoom_available: false,
             waypoints_available: false,
             voice_in_app: false,
