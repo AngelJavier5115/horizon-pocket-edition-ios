@@ -145,8 +145,13 @@ pub fn main() {
     if let Err(e) = std::env::set_current_dir(&home) {
         eprintln!("Horizon: cannot enter {}: {e}", home.display());
     }
-    // Before the game makes a sound: music from another app plays on beside it.
-    if !horizon_gamecontroller::audio_session::play_beside_others() {
+    // Before the game makes a sound: music from another app plays on beside it. A build
+    // with Navi also enables input capture and routes playback to the speaker.
+    if option_env!("HORIZON_IOS_VOICE_CHAT").is_some() {
+        if !horizon_gamecontroller::audio_session::play_and_record_beside_others() {
+            eprintln!("Horizon: could not configure the microphone audio session");
+        }
+    } else if !horizon_gamecontroller::audio_session::play_beside_others() {
         eprintln!("Horizon: the audio session is not shared: other apps' sound will stop");
     }
     horizon_client::ios::install();
