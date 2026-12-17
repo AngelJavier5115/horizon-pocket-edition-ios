@@ -2,6 +2,7 @@ name: iOS with Navi Voice Chat
 on:
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
 jobs:
   build:
