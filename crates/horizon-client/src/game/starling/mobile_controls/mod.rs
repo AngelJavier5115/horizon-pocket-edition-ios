@@ -564,11 +564,15 @@ impl Game<'_> {
         let breaking = self.touch_mining_progress();
         // The mods' buttons (game/pocket/mod_keys.rs): in the editor while a mod they are for is
         // in the app, and there while one is on.
-        use super::mod_keys::{ADD_WAYPOINT, ZOOM};
+        use super::mod_keys::{ADD_WAYPOINT, VOICE_MUTE, ZOOM};
         let zoom_mod = (self.mod_button_built(&ZOOM), self.mod_button_ready(&ZOOM));
         let waypoint_mod = (
             self.mod_button_built(&ADD_WAYPOINT),
             self.mod_button_ready(&ADD_WAYPOINT),
+        );
+        let voice_mod = (
+            self.mod_button_built(&VOICE_MUTE),
+            self.mod_button_ready(&VOICE_MUTE),
         );
         let (hotbar_surface, hotbar_area, hotbar_gui, hotbar_per_mm) = self.big_hotbar_room(shown);
         if in_menu {
@@ -577,6 +581,7 @@ impl Game<'_> {
         let tc = &mut self.mobile.controls;
         (tc.zoom_in_app, tc.zoom_available) = zoom_mod;
         (tc.waypoints_in_app, tc.waypoints_available) = waypoint_mod;
+        (tc.voice_in_app, tc.voice_available) = voice_mod;
         tc.auxiliary_only = self.settings.keypad.enabled;
         tc.shield_available = shield_available;
         tc.context_use = tc.settings.contextual_interact && context_use;
@@ -638,6 +643,7 @@ impl Game<'_> {
         let perspective = std::mem::take(&mut tc.perspective_requested);
         let debug = std::mem::take(&mut tc.debug_requested);
         let settings = std::mem::take(&mut tc.settings_requested);
+        let voice = std::mem::take(&mut tc.voice_requested);
         let waypoints = std::mem::take(&mut tc.waypoints_requested);
         let add_waypoint = std::mem::take(&mut tc.add_waypoint_requested);
         let bridge_tapped = std::mem::take(&mut tc.bridge_requested);
@@ -675,6 +681,10 @@ impl Game<'_> {
             self.debug_key(KeyCode::F3, KeyAction::Release);
         }
         self.mod_key_hold("touch", &ZOOM, zoom);
+        if voice && !in_menu {
+            self.mod_key_tap(&VOICE_MUTE);
+            self.mobile.controls.voice_muted = !self.mobile.controls.voice_muted;
+        }
         if waypoints && !in_menu {
             self.mod_key_tap(&super::mod_keys::WAYPOINTS);
         }
