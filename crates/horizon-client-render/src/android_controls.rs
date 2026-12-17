@@ -3359,7 +3359,7 @@ mod tests {
         assert!(!touch.voice_held());
         assert_eq!(touch.poll_state().triggers, [0.0; 2]);
         touch.clear();
-        assert!(!touch.voice_held);
+        assert!(!touch.voice_held());
         // Hidden by the player in the editor's list: hidden, voice chat or not.
         touch.settings.button_visibility[Control::Voice as usize] = 2;
         assert!(!touch.visible(Control::Voice));
