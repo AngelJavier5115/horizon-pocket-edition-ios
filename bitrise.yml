@@ -34,6 +34,7 @@ workflows:
 
             echo "== Build Horizon game =="
             export HORIZON_IOS_PUBLIC=1
+            export HORIZON_IOS_VOICE_CHAT=1
             export HORIZON_IOS_BUILD_COMMIT="${BITRISE_GIT_COMMIT:-$(git rev-parse HEAD)}"
             cargo build --release --keep-going --target "$IOS_TARGET" -p horizon-ios-game
 
