@@ -1,0 +1,11 @@
+name: iOS with Navi Voice Chat
+on:
+  push:
+    branches: [voice-chat-ios]
+jobs:
+  build:
+    uses: ./.github/workflows/ios.yml
+    with:
+      catalog_mods: navis_voice_chat@0.2.0
+      deliver: true
+      simulator: true
