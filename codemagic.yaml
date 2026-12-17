@@ -35,7 +35,6 @@ workflows:
           python3 tools/patch_navi_ios.py
 
           echo "== Build Horizon game =="
-          # Scope iOS-only flags to the iPhone target; host build scripts must remain macOS.
           (
             export IPHONEOS_DEPLOYMENT_TARGET=16.0
             export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS:-} -C link-arg=-miphoneos-version-min=16.0"
@@ -115,7 +114,16 @@ workflows:
 
           mkdir -p "$BITRISE_DEPLOY_DIR"
           cp "$BITRISE_SOURCE_DIR/HorizonPE-iOS-unsigned.ipa" "$BITRISE_DEPLOY_DIR/"
-          ls -lh "$BITRISE_DEPLOY_DIR/HorizonPE-iOS-unsigned.ipa"
+          cp "$BITRISE_SOURCE_DIR/HorizonPE-iOS-unsigned.ipa" "$BITRISE_DEPLOY_DIR/HorizonPE-iOS-unsigned.zip"
+          ls -lh "$BITRISE_DEPLOY_DIR/HorizonPE-iOS-unsigned.ipa" "$BITRISE_DEPLOY_DIR/HorizonPE-iOS-unsigned.zip"
     artifacts:
       - artifacts/HorizonPE-iOS-unsigned.ipa
+      - artifacts/HorizonPE-iOS-unsigned.zip
       - xcode-build.log
+    publishing:
+      email:
+        recipients:
+          - 93mrangel@gmail.com
+        notify:
+          success: true
+          failure: true
