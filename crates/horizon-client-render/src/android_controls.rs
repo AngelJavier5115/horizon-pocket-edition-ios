@@ -256,8 +256,7 @@ pub struct TouchControls {
     pub settings_requested: bool,
     pub debug_requested: bool,
     pub perspective_requested: bool,
-    /// The microphone button was tapped: on, or muted again.
-    pub voice_requested: bool,
+    voice_finger: Option<u64>,
     /// A waypoint button was tapped: the list of waypoints, a new waypoint here.
     pub waypoints_requested: bool,
     pub add_waypoint_requested: bool,
@@ -331,7 +330,7 @@ impl Default for TouchControls {
             settings_requested: false,
             debug_requested: false,
             perspective_requested: false,
-            voice_requested: false,
+            voice_finger: None,
             waypoints_requested: false,
             add_waypoint_requested: false,
             bridge_requested: false,
@@ -520,6 +519,9 @@ impl TouchControls {
             if ended {
                 self.fingers.remove(&id);
                 self.zoom_release(id);
+            if self.voice_finger == Some(id) {
+                self.voice_finger = None;
+            }
             }
             return true;
         }
@@ -1316,7 +1318,7 @@ impl TouchControls {
                     Role::Ignore
                 }
                 Some(Control::Voice) => {
-                    self.voice_requested = true;
+                    self.voice_finger = Some(id);
                     Role::Ignore
                 }
                 Some(Control::Zoom) => {
@@ -1475,7 +1477,7 @@ impl TouchControls {
         self.settings_requested = false;
         self.debug_requested = false;
         self.perspective_requested = false;
-        self.voice_requested = false;
+        self.voice_finger = None;
         self.waypoints_requested = false;
         self.add_waypoint_requested = false;
         self.bridge_requested = false;
@@ -1494,7 +1496,11 @@ impl TouchControls {
     }
     /// Zoomed by the button: left on by a tap, or a finger still on it. The zoom mods' keys
     /// are down for as long.
-    pub fn zoom_held(&self) -> bool {
+    /// Push-to-talk is held only while the finger on the microphone button remains down.
+    pub fn voice_held(&self) -> bool {
+        self.voice_finger.is_some_and(|finger| self.fingers.contains_key(&finger))
+    }
+        pub fn zoom_held(&self) -> bool {
         self.zoom_latched
             || self
                 .zoom_finger
@@ -3329,7 +3335,7 @@ mod tests {
         let point = touch.settings.placement(Control::Voice).center;
         touch.update(1, point, true, false);
         touch.update(1, point, false, true);
-        assert!(!touch.voice_requested);
+        assert!(!touch.voice_held);
         touch.clear();
         // On: there, left of all the others of its row, the same size, and none overlap.
         touch.voice_available = true;
@@ -3348,10 +3354,10 @@ mod tests {
         touch.update(1, point, true, false);
         assert!(matches!(touch.fingers[&1].0, Role::Ignore));
         touch.update(1, point, false, true);
-        assert!(touch.voice_requested);
+        assert!(touch.voice_held);
         assert_eq!(touch.poll_state().triggers, [0.0; 2]);
         touch.clear();
-        assert!(!touch.voice_requested);
+        assert!(!touch.voice_held);
         // Hidden by the player in the editor's list: hidden, voice chat or not.
         touch.settings.button_visibility[Control::Voice as usize] = 2;
         assert!(!touch.visible(Control::Voice));
