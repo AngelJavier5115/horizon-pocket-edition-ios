@@ -493,6 +493,7 @@ impl TouchControls {
     pub fn clear_world_gesture(&mut self) {
         self.fingers
             .retain(|_, (role, _)| matches!(role, Role::Ignore));
+        self.voice_finger = None;
         self.passthrough_fingers.clear();
         self.sprint_latched = false;
         self.pending = PadState::default();
