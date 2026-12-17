@@ -50,7 +50,7 @@ mod ios {
             unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
         let Some(session) = session else { return false; };
         let category = NSString::from_str("AVAudioSessionCategoryPlayAndRecord");
-        let options = 1usize | 8usize | 32usize;
+        let options = 1usize | 4usize | 8usize | 32usize; // mix, Bluetooth HFP/A2DP, speaker
         let set: bool = unsafe {
             msg_send![&*session, setCategory: &*category, withOptions: options,
                 error: std::ptr::null_mut::<*mut AnyObject>()]
