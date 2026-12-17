@@ -101,6 +101,6 @@ workflows:
             ls -lh "$BITRISE_DEPLOY_DIR/HorizonPE-iOS-unsigned.ipa"
     - deploy-to-bitrise-io@2: {}
 
-    meta:
-      bitrise.io:
-        stack: osx-xcode-latest-stable
+meta:
+  bitrise.io:
+    stack: osx-xcode-latest-stable
