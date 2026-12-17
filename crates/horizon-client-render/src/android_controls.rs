@@ -3336,7 +3336,7 @@ mod tests {
         let point = touch.settings.placement(Control::Voice).center;
         touch.update(1, point, true, false);
         touch.update(1, point, false, true);
-        assert!(!touch.voice_held);
+        assert!(!touch.voice_held());
         touch.clear();
         // On: there, left of all the others of its row, the same size, and none overlap.
         touch.voice_available = true;
@@ -3351,11 +3351,12 @@ mod tests {
             assert_eq!(pair[0][3], pair[1][3]);
         }
         assert!(rects[0][0] >= 0.0);
-        // A tap asks for the microphone and is nothing else's.
+        // Holding the microphone button is push-to-talk; releasing it stops the key.
         touch.update(1, point, true, false);
         assert!(matches!(touch.fingers[&1].0, Role::Ignore));
+        assert!(touch.voice_held());
         touch.update(1, point, false, true);
-        assert!(touch.voice_held);
+        assert!(!touch.voice_held());
         assert_eq!(touch.poll_state().triggers, [0.0; 2]);
         touch.clear();
         assert!(!touch.voice_held);
