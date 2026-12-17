@@ -197,6 +197,14 @@ fn add(
             )
         })?;
         if needed.kind.folder().is_none() {
+            // Horizon PE: a resource pack that asks for a Java mod (Entity Texture Features, Entity
+            // Model Features...) installs without it: the game reads many of those mods' files
+            // itself, and what it does not read does not show. A refusal kept players from packs
+            // that look right without the mod (Patrix 32x, issue 42). A mod that needs a mod
+            // still cannot run without it.
+            if project.kind == Kind::ResourcePack && needed.kind == Kind::Mod {
+                continue;
+            }
             return Err(format!("{} needs {}.", project.title, needed.title));
         }
         add(source, needed, everything, true, depth + 1, steps)?;

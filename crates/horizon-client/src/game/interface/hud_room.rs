@@ -366,7 +366,14 @@ impl Game<'_> {
             } else {
                 0.0
             };
-            above_home_bar(zone, strip, batch.height)
+            let zone = above_home_bar(zone, strip, batch.height);
+            // Horizon PE: "Raise hotbar": the player's own lift of the hotbar, the HUD on it and
+            // the touches on it (the draw and the touch both come here).
+            horizon_client::android_controls::pocket::raise_hud(
+                zone,
+                self.mobile.controls.settings.hotbar_raise,
+                batch.height,
+            )
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {

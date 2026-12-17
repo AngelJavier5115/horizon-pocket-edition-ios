@@ -277,6 +277,7 @@ impl Opt {
             Opt::TouchBigHotbar => "Bigger hotbar",
             Opt::TouchHotbarSize => "Hotbar size",
             Opt::TouchHotbarMagnifier => "Hotbar magnifier",
+            Opt::TouchHotbarRaise => "Raise hotbar",
             Opt::TouchPlaceOneWay => "Hold Use builds one way",
             Opt::TouchHitboxScale => "Hitbox size",
             // Short: with its "ON" or "OFF" it must fit a button of a pair (the first name,
@@ -466,6 +467,11 @@ impl Opt {
                 let [least, most] = crate::android_controls::pocket::SLOT_MM_RANGE;
                 unit(s.touch.hotbar_mm, least, most)
             }
+            Opt::TouchHotbarRaise => unit(
+                s.touch.hotbar_raise,
+                0.0,
+                crate::android_controls::pocket::RAISE_MOST,
+            ),
             Opt::TouchHitboxScale => {
                 let [least, most] = crate::android_controls::wide_hits::SCALE_RANGE;
                 unit(s.touch.hitbox_scale, least, most)
@@ -723,6 +729,11 @@ impl Opt {
             Opt::TouchHoldAttack => Some(if s.touch.hold_attack { "ON" } else { "OFF" }.into()),
             Opt::TouchBigHotbar => Some(if s.touch.big_hotbar { "ON" } else { "OFF" }.into()),
             Opt::TouchHotbarSize => Some(format!("{:.1} mm slots", s.touch.hotbar_mm)),
+            Opt::TouchHotbarRaise => Some(if s.touch.hotbar_raise > 0.0 {
+                format!("{:.0}% up", s.touch.hotbar_raise * 100.0)
+            } else {
+                "OFF".into()
+            }),
             Opt::TouchHotbarMagnifier => Some(
                 if s.touch.hotbar_magnifier {
                     "ON"
@@ -1252,6 +1263,11 @@ impl Opt {
                 s.touch.hotbar_mm = least + v * (most - least);
                 // The size is the bigger hotbar's: asking for one turns it on.
                 s.touch.big_hotbar = true;
+            }
+            Opt::TouchHotbarRaise => {
+                // A hair above nothing is nothing: the slider's left end is "OFF".
+                let raise = v * crate::android_controls::pocket::RAISE_MOST;
+                s.touch.hotbar_raise = if raise < 0.005 { 0.0 } else { raise };
             }
             Opt::TouchHitboxScale => {
                 // In steps of 5%, so the slider's low end is exactly the game's own hitboxes.
@@ -4954,6 +4970,7 @@ impl OptionsUi {
                     Opt::TouchPlaceOneWay,
                     Opt::TouchBigHotbar,
                     Opt::TouchHotbarSize,
+                    Opt::TouchHotbarRaise,
                     Opt::TouchHotbarMagnifier,
                     Opt::TouchSensitivity,
                     Opt::TouchSensitivityHorizontal,

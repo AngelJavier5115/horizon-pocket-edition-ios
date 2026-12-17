@@ -562,6 +562,10 @@ pub struct Settings {
     /// it, bigger, with its item (`draw_hotbar_pick`): "Hotbar magnifier" on the Touch page and
     /// "Hotbar Magnifier" in the Control Hub. Off: nothing is drawn above the hotbar for it.
     pub hotbar_magnifier: bool,
+    /// Horizon PE: how far the hotbar, and the HUD that stands on it, is raised from the bottom
+    /// of the screen, as a fraction of the screen's height (`pocket::raise_hud`): "Raise hotbar"
+    /// on the Touch page. 0: where the home bar leaves it.
+    pub hotbar_raise: f32,
     /// Horizon PE: a held Use button with a block in hand places only on the side its first
     /// block went on (`pocket::PlaceHold`). Off: on whatever side the crosshair is on.
     pub place_one_way: bool,
@@ -783,6 +787,7 @@ impl Default for Settings {
             big_hotbar: true,
             hotbar_mm: super::pocket::SLOT_MM,
             hotbar_magnifier: true,
+            hotbar_raise: 0.0,
             place_one_way: true,
             hitbox_scale: 1.0,
             hitbox_on_servers: false,
@@ -1035,6 +1040,11 @@ impl Settings {
         } else {
             super::pocket::SLOT_MM
         };
+        self.hotbar_raise = if self.hotbar_raise.is_finite() {
+            self.hotbar_raise.clamp(0.0, super::pocket::RAISE_MOST)
+        } else {
+            0.0
+        };
         self.hitbox_scale = super::wide_hits::clean(self.hitbox_scale);
         self.hold_attack_rate = super::pocket::hold_rate(self.hold_attack_rate);
         self.dynamic_area_x = if self.dynamic_area_x.is_finite() {
@@ -1218,6 +1228,40 @@ impl Settings {
                     }
                     parsed.sanitize();
                     let _ = parsed.save_to(&target);
+                }
+            }
+        }
+        // Horizon PE: a preset file whose name is not its id (a layout put in by hand as
+        // "My Layout.json") was listed under the id (`list_presets`) but loaded, saved and deleted
+        // under `<id>.json`, which was not there: it showed in the list and loaded the Default.
+        // Its file takes the id's name, and its own name stays as the preset's.
+        for entry in std::fs::read_dir(&sys_dir).into_iter().flatten().flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let fname = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = fname.strip_suffix(".json") else {
+                continue;
+            };
+            let clean = Self::sanitize_profile_name(stem);
+            if clean == "default" || clean == stem {
+                continue;
+            }
+            let target = sys_dir.join(format!("{clean}.json"));
+            if target.exists() {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(entry.path())
+                && let Ok(mut parsed) = serde_json::from_slice::<Self>(&bytes)
+            {
+                if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
+                    parsed.preset_name = stem.to_owned();
+                }
+                parsed.preset_id = clean.clone();
+                parsed.active_profile = clean;
+                parsed.sanitize();
+                if parsed.save_to(&target).is_ok() {
+                    let _ = std::fs::remove_file(entry.path());
                 }
             }
         }
@@ -2429,6 +2473,32 @@ mod tests {
         assert!(listed.contains(&"my-custom-pvp".to_owned()));
         let loaded = Settings::load_profile(&tmp, "my-custom-pvp");
         assert_eq!(loaded.active_profile, "my-custom-pvp");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Horizon PE: a layout put into `controls/<style>/` by hand under a name of its own ("My
+    /// Layout.json") is listed by its id and loads as itself, not as the Default.
+    #[test]
+    fn a_preset_put_in_by_hand_loads_under_the_name_it_is_listed_by() {
+        let tmp = std::env::temp_dir().join(format!("horizon-by-hand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        Settings::ensure_system_storage(&tmp, ControlStyle::Mcpe);
+        let dir = tmp.join("controls/mcpe");
+        let mine = Settings {
+            button_scale: 1.4,
+            ..Settings::default()
+        };
+        mine.save_to(&dir.join("My Layout.json")).unwrap();
+        let listed = Settings::list_presets(&tmp, ControlStyle::Mcpe);
+        let found = listed.iter().find(|p| p.id == "my-layout").expect("listed");
+        assert_eq!(found.name, "My Layout");
+        let loaded = Settings::load_preset(&tmp, ControlStyle::Mcpe, "my-layout");
+        assert_eq!(loaded.button_scale, 1.4, "its own layout, not the Default");
+        assert!(dir.join("my-layout.json").is_file());
+        assert!(!dir.join("My Layout.json").exists());
+        // A second listing keeps one of it.
+        let again = Settings::list_presets(&tmp, ControlStyle::Mcpe);
+        assert_eq!(again.iter().filter(|p| p.id == "my-layout").count(), 1);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

@@ -474,6 +474,20 @@ pub fn above_home_bar(mut zone: [f32; 4], strip: f32, height: f32) -> [f32; 4] {
     zone
 }
 
+/// The most the hotbar may be raised, as a fraction of the screen's height ("Raise hotbar").
+pub const RAISE_MOST: f32 = 0.25;
+
+/// The HUD's margins `zone` with the bottom one `raise` (a fraction of the view's `height`, no
+/// more than [`RAISE_MOST`], nothing when it is not a number) higher: the hotbar, and the hearts,
+/// the experience bar, the held item's name and chat on it, stand that much higher up the screen.
+/// What lays itself out by the HUD's margins follows, the touches on the hotbar too.
+pub fn raise_hud(mut zone: [f32; 4], raise: f32, height: f32) -> [f32; 4] {
+    if raise.is_finite() && raise > 0.0 && height.is_finite() && height > 0.0 {
+        zone[3] += raise.min(RAISE_MOST) * height;
+    }
+    zone
+}
+
 /// A slot's width a thumb finds without looking, in millimetres. Apple's least for anything
 /// tapped is 44 points, 6.9 mm.
 pub const SLOT_MM: f32 = 6.6;
@@ -617,6 +631,7 @@ pub struct Own {
     hotbar_mm: f32,
     big_hotbar: bool,
     hotbar_magnifier: bool,
+    hotbar_raise: f32,
     hold_attack: bool,
     place_one_way: bool,
     hitbox_scale: f32,
@@ -632,6 +647,7 @@ impl super::layout::Settings {
             hotbar_mm: self.hotbar_mm,
             big_hotbar: self.big_hotbar,
             hotbar_magnifier: self.hotbar_magnifier,
+            hotbar_raise: self.hotbar_raise,
             hold_attack: self.hold_attack,
             place_one_way: self.place_one_way,
             hitbox_scale: self.hitbox_scale,
@@ -646,6 +662,7 @@ impl super::layout::Settings {
         self.hotbar_mm = own.hotbar_mm;
         self.big_hotbar = own.big_hotbar;
         self.hotbar_magnifier = own.hotbar_magnifier;
+        self.hotbar_raise = own.hotbar_raise;
         self.hold_attack = own.hold_attack;
         self.place_one_way = own.place_one_way;
         self.hitbox_scale = own.hitbox_scale;
@@ -669,6 +686,7 @@ mod tests {
             hotbar_mm: 5.0,
             big_hotbar: false,
             hotbar_magnifier: false,
+            hotbar_raise: 0.1,
             hold_attack: false,
             place_one_way: false,
             hitbox_scale: 1.5,
@@ -1122,6 +1140,23 @@ mod tests {
         assert_eq!(above_home_bar(set, 0.0, 292.0), set);
         assert_eq!(above_home_bar([0.0; 4], f32::NAN, 292.0), [0.0; 4]);
         assert_eq!(above_home_bar([0.0; 4], 900.0, 292.0)[3], 73.0, "a quarter");
+    }
+
+    #[test]
+    fn the_hud_is_raised_from_the_bottom_by_a_share_of_the_screen() {
+        // 10% of a 292 pixel view: 29.2 up, the other margins as they were.
+        let zone = [10.0, 8.0, 10.0, 16.0];
+        let up = raise_hud(zone, 0.1, 292.0);
+        assert_eq!(up[..3], zone[..3]);
+        assert!((up[3] - 45.2).abs() < 1e-4, "{up:?}");
+        // No raise, or one that is not a number, leaves the margins alone.
+        for raise in [0.0, -0.3, f32::NAN, f32::INFINITY] {
+            assert_eq!(raise_hud(zone, raise, 292.0), zone, "{raise}");
+        }
+        assert_eq!(raise_hud(zone, 0.1, 0.0), zone);
+        // More than the most is the most.
+        let most = raise_hud([0.0; 4], 5.0, 200.0);
+        assert!((most[3] - 200.0 * RAISE_MOST).abs() < 1e-4, "{most:?}");
     }
 
     #[test]

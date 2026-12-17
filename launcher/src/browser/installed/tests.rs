@@ -220,6 +220,23 @@ fn nothing_is_installed_when_a_check_fails() {
     fs::remove_dir_all(&home).unwrap();
 }
 
+/// Horizon PE: a resource pack that asks for a Java mod (Entity Texture Features, as Patrix 32x
+/// does) installs without it; the same pack asking for another resource pack brings that one.
+#[test]
+fn a_pack_that_needs_a_java_mod_installs_without_it() {
+    let home = home("pack-needs-mod");
+    let mut fake = Fake::default();
+    fake.add(project("etf", Kind::Mod));
+    fake.add(project("patrix", Kind::ResourcePack));
+    fake.release("patrix", "1", &["etf"], b"patrix", false);
+    let entries = install(&fake, &fake.project("patrix").unwrap(), false, &home, NONE).unwrap();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].project, "patrix");
+    assert!(home.join("resourcepacks/patrix-1.zip").is_file());
+    assert!(!entries[0].dependency);
+    fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn modpacks_download_checked() {
     let home = home("kinds");

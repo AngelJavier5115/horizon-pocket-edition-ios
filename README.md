@@ -243,6 +243,7 @@ Voice chat and your microphone are both off until you turn them on.
 | --- | --- |
 | The `.ipa` is "corrupt" | Download it again in Safari. If its name ends in `.zip`, rename it to `.ipa`; don't unzip it |
 | The app stops opening after a week | Refresh it in your sideloading app. A free Apple ID lasts 7 days |
+| There is no sound | The iPhone's silent switch (or its Action button's Silent Mode) mutes the game: that is how your own music can play beside it. Turn silent mode off |
 | Low frame rate, or the device gets hot | Lower the render distance and turn the shader pack off |
 | The touch buttons are a mess | Control Hub > Controls > presets > **Default** |
 | A build of mods failed | One mod did not fit this version. Turn it off and build again |

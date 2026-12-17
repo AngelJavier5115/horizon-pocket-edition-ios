@@ -96,7 +96,13 @@ impl Unfinished {
 /// change is told so before, in the author's own words below the note.
 pub fn unfinished(description: &str) -> Option<Unfinished> {
     let text = description.to_lowercase();
-    if text.contains("players see no effect") || text.contains("nothing calls") {
+    // Horizon PE: also a mod that says what it does "does not apply yet" (Continuity: "connected
+    // and emissive textures do not apply yet"), which a heading alone said as "parts".
+    if text.contains("players see no effect")
+        || text.contains("nothing calls")
+        || text.contains("do not apply yet")
+        || text.contains("does not apply yet")
+    {
         return Some(Unfinished::NoEffect);
     }
     let heads = [
@@ -491,6 +497,10 @@ mod tests {
         // Sound Physics Remastered's own words.
         let silent = "## Degradations\n- Nothing calls the physics yet, so players see no effect.";
         assert_eq!(unfinished(silent), Some(Unfinished::NoEffect));
+        // Continuity's: a tracked gap that leaves everything it does off.
+        let wrap = "## Tracked gap\n\nThe quad wrap runs in the model-bake pass, so models bake \
+                    un-wrapped and connected/emissive textures do not apply yet.";
+        assert_eq!(unfinished(wrap), Some(Unfinished::NoEffect));
         // A finished mod, and words that only sound alike.
         let done = "Hold the key to zoom. Not yet ported to Fabric? It is.";
         assert_eq!(unfinished(done), None);
