@@ -28,6 +28,10 @@ workflows:
             bash tools/ci/rustup_install.sh --profile minimal --component clippy --target "$IOS_TARGET"
             rustc --version
 
+            echo "== Integrate Navi Voice Chat native mod =="
+            python3 tools/ios_native_sdk.py --self-test
+            python3 tools/ios_native_sdk.py add packaging/ios/registry/voice-chat.json .local/ios-cache/native navis_voice_chat@0.2.0
+
             echo "== Build Horizon game =="
             export HORIZON_IOS_PUBLIC=1
             export HORIZON_IOS_BUILD_COMMIT="${BITRISE_GIT_COMMIT:-$(git rev-parse HEAD)}"
@@ -66,6 +70,10 @@ workflows:
 
             app="$BITRISE_SOURCE_DIR/build-ios/HorizonPE.app"
             test -d "$app" || { echo "HorizonPE.app was not produced"; exit 1; }
+            test -f "$BITRISE_SOURCE_DIR/.local/ios-cache/native/horizon-native-mods/navis_voice_chat/horizon-mod.toml" || {
+              echo "Navi Voice Chat package was not prepared"; exit 1;
+            }
+            cp -a "$BITRISE_SOURCE_DIR/.local/ios-cache/native/horizon-native-mods" "$app/"
             for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do
               test -f "$app/assets/$asset" || { echo "Missing app asset: $asset"; exit 1; }
             done
