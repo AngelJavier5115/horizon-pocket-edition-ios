@@ -12,6 +12,16 @@
 //!
 //! Elsewhere this answers "nothing": only an iPhone has a session to set.
 
+
+/// Lets other apps' sound play on while the game can also capture the microphone.
+/// Used only by builds that include a native voice-chat mod.
+pub fn play_and_record_beside_others() -> bool {
+    #[cfg(target_os = "ios")]
+    { ios::play_and_record_beside_others() }
+    #[cfg(not(target_os = "ios"))]
+    { false }
+}
+
 /// Lets other apps' sound play on while the game does. Called once, before the game opens its
 /// own sound. False where there is no session to set, or the system refused.
 pub fn play_beside_others() -> bool {
@@ -34,6 +44,20 @@ mod ios {
     #[link(name = "AVFAudio", kind = "framework")]
     unsafe extern "C" {}
 
+    pub fn play_and_record_beside_others() -> bool {
+        // SAFETY: configure the process-owned AVAudioSession before CPAL opens its streams.
+        let session: Option<Retained<AnyObject>> =
+            unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
+        let Some(session) = session else { return false; };
+        let category = NSString::from_str("AVAudioSessionCategoryPlayAndRecord");
+        let options = 1usize | 8usize | 32usize;
+        let set: bool = unsafe {
+            msg_send![&*session, setCategory: &*category, withOptions: options,
+                error: std::ptr::null_mut::<*mut AnyObject>()]
+        };
+        if !set { return false; }
+        unsafe { msg_send![&*session, setActive: true, error: std::ptr::null_mut::<*mut AnyObject>()] }
+    }
     pub fn play_beside_others() -> bool {
         // SAFETY: a class method returning the shared session; any thread may call it.
         let session: Option<Retained<AnyObject>> =
