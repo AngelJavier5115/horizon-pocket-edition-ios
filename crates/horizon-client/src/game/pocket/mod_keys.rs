@@ -45,6 +45,17 @@ pub(super) const ZOOM: ModButton = ModButton {
         },
     ],
 };
+
+/// The voice button, a tap: Navi's mute toggle. Voice activation is the most practical mode
+/// on a phone; the player can change it in Options > Mods > Navi's Voice Chat > Config.
+#[allow(dead_code)]
+pub(super) const VOICE_MUTE: ModButton = ModButton {
+    keys: &[ModKey {
+        mod_id: "navis_voice_chat",
+        name: "mute",
+        default: "key.keyboard.m",
+    }],
+};
 /// The waypoints, a tap: Waymap's list (M when none is chosen: Waymap takes M as well as its
 /// own default), Waypoints' list (M), Atlas's list (U) and Ayynox's world map with its
 /// waypoints (M).
