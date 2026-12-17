@@ -46,14 +46,13 @@ pub(super) const ZOOM: ModButton = ModButton {
     ],
 };
 
-/// The voice button, a tap: Navi's mute toggle. Voice activation is the most practical mode
-/// on a phone; the player can change it in Options > Mods > Navi's Voice Chat > Config.
+/// The voice button, held: Navi's push-to-talk key (Z by default).
 #[allow(dead_code)]
-pub(super) const VOICE_MUTE: ModButton = ModButton {
+pub(super) const VOICE_PTT: ModButton = ModButton {
     keys: &[ModKey {
         mod_id: "navis_voice_chat",
-        name: "mute",
-        default: "key.keyboard.m",
+        name: "push_to_talk",
+        default: "key.keyboard.z",
     }],
 };
 /// The waypoints, a tap: Waymap's list (M when none is chosen: Waymap takes M as well as its
