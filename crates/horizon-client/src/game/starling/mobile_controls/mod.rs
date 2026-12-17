@@ -571,8 +571,8 @@ impl Game<'_> {
             self.mod_button_ready(&ADD_WAYPOINT),
         );
         let voice_mod = (
-            self.mod_button_built(&VOICE_MUTE),
-            self.mod_button_ready(&VOICE_MUTE),
+            self.mod_button_built(&VOICE_PTT),
+            self.mod_button_ready(&VOICE_PTT),
         );
         let (hotbar_surface, hotbar_area, hotbar_gui, hotbar_per_mm) = self.big_hotbar_room(shown);
         if in_menu {
@@ -643,12 +643,13 @@ impl Game<'_> {
         let perspective = std::mem::take(&mut tc.perspective_requested);
         let debug = std::mem::take(&mut tc.debug_requested);
         let settings = std::mem::take(&mut tc.settings_requested);
-        let voice = std::mem::take(&mut tc.voice_requested);
         let waypoints = std::mem::take(&mut tc.waypoints_requested);
         let add_waypoint = std::mem::take(&mut tc.add_waypoint_requested);
         let bridge_tapped = std::mem::take(&mut tc.bridge_requested);
         // Zoomed while the button says so (tapped on, or a finger on it), in play.
         let zoom = tc.zoom_held() && !in_menu && !editing && self.focused;
+        let voice_held = tc.voice_held() && voice_mod.1 && !in_menu && !editing && self.focused;
+        tc.voice_muted = !voice_held;
         if let Some(held_use) = tap {
             // Horizon PE: and with "Hitbox size" the creature the tap just misses.
             if self.attack_finds_entity() && self.using.is_none() && self.screen == Screen::Playing
@@ -681,10 +682,7 @@ impl Game<'_> {
             self.debug_key(KeyCode::F3, KeyAction::Release);
         }
         self.mod_key_hold("touch", &ZOOM, zoom);
-        if voice && !in_menu {
-            self.mod_key_tap(&VOICE_MUTE);
-            self.mobile.controls.voice_muted = !self.mobile.controls.voice_muted;
-        }
+        self.mod_key_hold("voice", &VOICE_PTT, voice_held);
         if waypoints && !in_menu {
             self.mod_key_tap(&super::mod_keys::WAYPOINTS);
         }
