@@ -31,6 +31,7 @@ workflows:
             echo "== Integrate Navi Voice Chat native mod =="
             python3 tools/ios_native_sdk.py --self-test
             python3 tools/ios_native_sdk.py add packaging/ios/registry/voice-chat.json .local/ios-cache/native navis_voice_chat@0.2.0
+            python3 tools/patch_navi_ios.py
 
             echo "== Build Horizon game =="
             export HORIZON_IOS_PUBLIC=1
