@@ -573,6 +573,9 @@ pub struct Settings {
     /// of the screen, as a fraction of the screen's height (`pocket::raise_hud`): "Raise hotbar"
     /// on the Touch page. 0: where the home bar leaves it.
     pub hotbar_raise: f32,
+    /// Horizon PE: the game's sound plays with the iPhone's silent switch on, beside other apps'
+    /// ("Sound on silent" on the Touch page). Off: the switch silences the game, as it always did.
+    pub sound_on_silent: bool,
     /// Horizon PE: a held Use button with a block in hand places only on the side its first
     /// block went on (`pocket::PlaceHold`). Off: on whatever side the crosshair is on.
     pub place_one_way: bool,
@@ -807,6 +810,7 @@ impl Default for Settings {
             hotbar_mm: super::pocket::SLOT_MM,
             hotbar_magnifier: true,
             hotbar_raise: 0.0,
+            sound_on_silent: false,
             place_one_way: true,
             hitbox_scale: 1.0,
             hitbox_on_servers: false,

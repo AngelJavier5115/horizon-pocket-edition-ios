@@ -78,10 +78,35 @@ pub fn with_warden(guest: &mut Guest, tracker: Option<Tag>) -> &mut Guest {
 /// before. The player's file, else its `.dat_old` (what a save cut off
 /// between its two renames leaves, `write_dat`).
 pub fn load(guest: &mut Guest, world: &Path) -> bool {
-    let file = path(world, guest.uuid);
-    let Some(tag) = read_dat(&file).or_else(|| read_dat(&file.with_extension("dat_old"))) else {
+    let own = path(world, guest.uuid);
+    let mut found = read_player_file(&own);
+    let mut at = modified(&own);
+    let mut from_other = false;
+    // Horizon PE: a guest is saved under its account's UUID when the host is signed in, else
+    // under `offline_uuid(name)`. A host that signed in or out since the guest's last visit
+    // would make the guest a new player, empty-handed: the file written last, of either
+    // identity, is the guest's (issue 14).
+    for other in other_identities(guest, world) {
+        let file = path(world, other);
+        let Some(theirs) = read_player_file(&file) else {
+            continue;
+        };
+        let theirs_at = modified(&file);
+        let newer = found.is_none() || matches!((theirs_at, at), (Some(a), Some(b)) if a > b);
+        if newer {
+            found = Some(theirs);
+            at = theirs_at;
+            from_other = true;
+        }
+    }
+    remember_identity(guest, world);
+    let Some(mut tag) = found else {
         return false;
     };
+    if from_other {
+        // The player file is named after its `UUID`: this identity's, from this save on.
+        put(&mut tag, "UUID", uuid_tag(uuid_ints(guest.uuid)));
+    }
     let mut level = Level {
         health: 20.0,
         food: 20,
@@ -92,6 +117,69 @@ pub fn load(guest: &mut Guest, world: &Path) -> bool {
     level.player_extra = Some(tag);
     apply(guest, &level);
     true
+}
+
+/// A player's file, else its `.dat_old` (what a save cut off between its two renames leaves).
+fn read_player_file(file: &Path) -> Option<Tag> {
+    read_dat(file).or_else(|| read_dat(&file.with_extension("dat_old")))
+}
+
+fn modified(file: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
+}
+
+/// Horizon PE: the names guests came with, and the UUIDs they were saved under
+/// (`players/horizon_names.json`, beside `data`, which holds only the `.dat` files).
+fn names_file(world: &Path) -> PathBuf {
+    world.join("players").join("horizon_names.json")
+}
+
+type Names = std::collections::BTreeMap<String, Vec<String>>;
+
+fn read_names(world: &Path) -> Names {
+    std::fs::read_to_string(names_file(world))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// The other UUIDs a guest of this name may be saved under: the offline one, and the ones
+/// this world saw the name come with.
+fn other_identities(guest: &Guest, world: &Path) -> Vec<u128> {
+    let mut all = vec![horizon_protocol::crypto::offline_uuid(&guest.name)];
+    if let Some(seen) = read_names(world).get(&guest.name.to_lowercase()) {
+        all.extend(seen.iter().filter_map(|s| u128::from_str_radix(s, 16).ok()));
+    }
+    all.retain(|&uuid| uuid != guest.uuid);
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// Write down that this name came with this UUID, so a later visit under another finds the
+/// file (only when it is new: a join writes nothing of the usual kind).
+fn remember_identity(guest: &Guest, world: &Path) {
+    let mut names = read_names(world);
+    let hex = format!("{:032x}", guest.uuid);
+    let seen = names.entry(guest.name.to_lowercase()).or_default();
+    if seen.contains(&hex) {
+        return;
+    }
+    seen.push(hex);
+    // A name seen under many UUIDs keeps the latest few.
+    if seen.len() > 8 {
+        seen.remove(0);
+    }
+    let file = names_file(world);
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let written = serde_json::to_string(&names)
+        .map_err(|e| e.to_string())
+        .and_then(|text| std::fs::write(&file, text).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        log::warn!("Horizon: {} is not written: {e}", file.display());
+    }
 }
 
 /// `PlayerList.loadPlayerData` for the world's single-player owner: the file
@@ -746,6 +834,66 @@ mod tests {
         assert_eq!((read.warning_level, read.cooldown_ticks), (3, 200));
         assert_eq!(read.ticks_since_last_warning, 0);
         assert!(matches!(saved.get("unrelated_key"), Some(Tag::Int(9))));
+    }
+
+    /// Issue 14: a friend's items went missing when the host's sign-in changed: the guest was
+    /// saved under its account's UUID, and joined under the offline one.
+    #[test]
+    fn a_guest_finds_the_file_saved_when_the_host_was_signed_out() {
+        let dir = world("guest-signed-in");
+        let offline = horizon_protocol::crypto::offline_uuid("Alex");
+        let account = 0xacc0_0000_0000_0000_0000_0000_0000_0001;
+        save(&holding(offline, "minecraft:diamond", 5), &dir);
+        let mut g = guest();
+        g.uuid = account;
+        assert!(load(&mut g, &dir), "the offline file is found by name");
+        assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_guest_finds_the_file_saved_when_the_host_was_signed_in() {
+        let dir = world("guest-signed-out");
+        let offline = horizon_protocol::crypto::offline_uuid("Alex");
+        let account = 0xacc0_0000_0000_0000_0000_0000_0000_0001;
+        // The visit under the account: new here, and written down.
+        let mut g = guest();
+        g.uuid = account;
+        assert!(!load(&mut g, &dir));
+        save(&holding(account, "minecraft:gold_ingot", 7), &dir);
+        // The next one, the host signed out: found through the name.
+        let mut g = guest();
+        g.uuid = offline;
+        assert!(load(&mut g, &dir));
+        assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_guest_file_written_last_wins_and_an_older_one_never_replaces_it() {
+        let dir = world("guest-newest");
+        let offline = horizon_protocol::crypto::offline_uuid("Alex");
+        let account = 0xacc0_0000_0000_0000_0000_0000_0000_0001;
+        // The account's visit first, so the name is written down with it.
+        let mut g = guest();
+        g.uuid = account;
+        assert!(!load(&mut g, &dir));
+        save(&holding(offline, "minecraft:diamond", 5), &dir);
+        save(&holding(account, "minecraft:gold_ingot", 7), &dir);
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(path(&dir, offline))
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        for uuid in [offline, account] {
+            let mut g = guest();
+            g.uuid = uuid;
+            assert!(load(&mut g, &dir));
+            assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)), "{uuid:x}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

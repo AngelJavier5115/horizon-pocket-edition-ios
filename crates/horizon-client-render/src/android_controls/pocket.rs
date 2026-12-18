@@ -632,6 +632,7 @@ pub struct Own {
     big_hotbar: bool,
     hotbar_magnifier: bool,
     hotbar_raise: f32,
+    sound_on_silent: bool,
     hold_attack: bool,
     place_one_way: bool,
     hitbox_scale: f32,
@@ -648,6 +649,7 @@ impl super::layout::Settings {
             big_hotbar: self.big_hotbar,
             hotbar_magnifier: self.hotbar_magnifier,
             hotbar_raise: self.hotbar_raise,
+            sound_on_silent: self.sound_on_silent,
             hold_attack: self.hold_attack,
             place_one_way: self.place_one_way,
             hitbox_scale: self.hitbox_scale,
@@ -663,6 +665,7 @@ impl super::layout::Settings {
         self.big_hotbar = own.big_hotbar;
         self.hotbar_magnifier = own.hotbar_magnifier;
         self.hotbar_raise = own.hotbar_raise;
+        self.sound_on_silent = own.sound_on_silent;
         self.hold_attack = own.hold_attack;
         self.place_one_way = own.place_one_way;
         self.hitbox_scale = own.hitbox_scale;
@@ -687,6 +690,7 @@ mod tests {
             big_hotbar: false,
             hotbar_magnifier: false,
             hotbar_raise: 0.1,
+            sound_on_silent: true,
             hold_attack: false,
             place_one_way: false,
             hitbox_scale: 1.5,

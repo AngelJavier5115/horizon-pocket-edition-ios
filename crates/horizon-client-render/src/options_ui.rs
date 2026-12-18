@@ -278,6 +278,7 @@ impl Opt {
             Opt::TouchHotbarSize => "Hotbar size",
             Opt::TouchHotbarMagnifier => "Hotbar magnifier",
             Opt::TouchHotbarRaise => "Raise hotbar",
+            Opt::TouchSoundOnSilent => "Sound on silent",
             Opt::TouchPlaceOneWay => "Hold Use builds one way",
             Opt::TouchHitboxScale => "Hitbox size",
             // Short: with its "ON" or "OFF" it must fit a button of a pair (the first name,
@@ -743,6 +744,9 @@ impl Opt {
                 .into(),
             ),
             Opt::TouchPlaceOneWay => Some(if s.touch.place_one_way { "ON" } else { "OFF" }.into()),
+            Opt::TouchSoundOnSilent => {
+                Some(if s.touch.sound_on_silent { "ON" } else { "OFF" }.into())
+            }
             Opt::TouchHitboxScale => {
                 let scale = s.touch.hitbox_scale;
                 Some(if crate::android_controls::wide_hits::on(scale) {
@@ -1435,6 +1439,7 @@ impl Opt {
             Opt::TouchHoldAttack => s.touch.hold_attack ^= true,
             Opt::TouchBigHotbar => s.touch.big_hotbar ^= true,
             Opt::TouchHotbarMagnifier => s.touch.hotbar_magnifier ^= true,
+            Opt::TouchSoundOnSilent => s.touch.sound_on_silent ^= true,
             Opt::TouchPlaceOneWay => s.touch.place_one_way ^= true,
             Opt::TouchHitboxServers => s.touch.hitbox_on_servers ^= true,
             Opt::TouchAttackSide => s.touch.attack_indicator_left ^= true,
@@ -4975,6 +4980,7 @@ impl OptionsUi {
                     Opt::TouchSensitivity,
                     Opt::TouchSensitivityHorizontal,
                     Opt::TouchSensitivityVertical,
+                    Opt::TouchSoundOnSilent,
                 ]));
                 // Horizon PE: "Hitbox size" (android_controls/wide_hits.rs), and what it risks.
                 rows.push(Row::Header("Wider Hitboxes"));

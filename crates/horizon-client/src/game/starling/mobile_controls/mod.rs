@@ -42,6 +42,9 @@ pub(super) struct MobileControls {
     place_hold: horizon_client::android_controls::pocket::PlaceHold,
     /// Horizon PE: the Bridge button's hold on the view, while it is on (`bridge_step`).
     bridge: Option<Bridging>,
+    /// Horizon PE: "Sound on silent" as the audio session has it (None: as the app started).
+    #[cfg(target_os = "ios")]
+    silent_applied: Option<bool>,
 }
 
 /// Horizon PE: the Bridge button on (`pocket::BridgeView`).
@@ -558,6 +561,17 @@ impl Game<'_> {
             .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
         let in_menu = self.pad_in_menu();
         self.menu_buttons_sync(in_menu);
+        // Horizon PE: "Sound on silent": the iPhone's silent switch silences the game or not.
+        #[cfg(target_os = "ios")]
+        {
+            let want = self.mobile.controls.settings.sound_on_silent;
+            // The app starts as the switch silences it: nothing to do until the player turns it on.
+            if (self.mobile.silent_applied.replace(want).is_some() || want)
+                && !horizon_gamecontroller::audio_session::play_with_silent_switch(want)
+            {
+                log::warn!("Horizon: the audio session refused Sound on silent");
+            }
+        }
         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
         if self

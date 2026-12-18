@@ -870,6 +870,8 @@ pub enum Opt {
     TouchHotbarMagnifier,
     /// Horizon PE: `touch.hotbar_raise`.
     TouchHotbarRaise,
+    /// Horizon PE: `touch.sound_on_silent`.
+    TouchSoundOnSilent,
     /// Horizon PE: `touch.place_one_way`.
     TouchPlaceOneWay,
     /// Horizon PE: `touch.hitbox_scale`.
