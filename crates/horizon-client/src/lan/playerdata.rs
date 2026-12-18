@@ -891,7 +891,11 @@ mod tests {
             let mut g = guest();
             g.uuid = uuid;
             assert!(load(&mut g, &dir));
-            assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)), "{uuid:x}");
+            assert_eq!(
+                first_item(&g),
+                Some(("minecraft:gold_ingot", 7)),
+                "{uuid:x}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -168,7 +168,13 @@ const NOTES: &[Notes] = &[
         ],
         // 1.1.4, 1.1.3, 1.1.2, 1.1.1 and 1.1.0 came out days before: their news is said again,
         // the newest first, for whoever skipped them. 1.1.2's part names the New mods button.
-        earlier: &[EARLIER_1_1_4, EARLIER_1_1_3, EARLIER_1_1_2, EARLIER_1_1_1, EARLIER_1_1_0],
+        earlier: &[
+            EARLIER_1_1_4,
+            EARLIER_1_1_3,
+            EARLIER_1_1_2,
+            EARLIER_1_1_1,
+            EARLIER_1_1_0,
+        ],
         mods_list: true,
     },
     Notes {
