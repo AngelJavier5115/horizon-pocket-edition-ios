@@ -241,6 +241,22 @@ impl HudBatch {
             v.pos[1] += dy;
         }
     }
+
+    /// Horizon PE: multiplies the alpha of every vertex added since `start` by `alpha` (0 to 1).
+    pub fn fade_since(&mut self, start: usize, alpha: f32) {
+        let alpha = if alpha.is_finite() {
+            alpha.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        if alpha >= 1.0 {
+            return;
+        }
+        for v in &mut self.vertices[start..] {
+            let a = (v.color >> 24) as f32;
+            v.color = (v.color & 0x00ff_ffff) | (((a * alpha).round() as u32) << 24);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +291,24 @@ mod tests {
 
     fn distance(p: [f32; 2], c: [f32; 2]) -> f32 {
         ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn a_fade_scales_the_alpha_of_what_was_drawn_since_and_nothing_before() {
+        let atlas = atlas();
+        let mut b = batch();
+        b.fill(&atlas, 0.0, 0.0, 4.0, 4.0, rgba(10, 20, 30, 200));
+        let start = b.vertices.len();
+        b.fill(&atlas, 5.0, 5.0, 4.0, 4.0, rgba(10, 20, 30, 200));
+        b.fade_since(start, 0.5);
+        assert!(b.vertices[..start].iter().all(|v| v.color == rgba(10, 20, 30, 200)));
+        assert!(b.vertices[start..].iter().all(|v| v.color == rgba(10, 20, 30, 100)));
+        // Whole, or not a number: untouched; nothing: gone.
+        b.fade_since(start, 1.0);
+        b.fade_since(start, f32::NAN);
+        assert!(b.vertices[start..].iter().all(|v| v.color == rgba(10, 20, 30, 100)));
+        b.fade_since(start, 0.0);
+        assert!(b.vertices[start..].iter().all(|v| v.color >> 24 == 0));
     }
 
     #[test]

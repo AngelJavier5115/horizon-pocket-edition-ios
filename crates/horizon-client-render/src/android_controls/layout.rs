@@ -63,9 +63,14 @@ pub enum Control {
     /// Horizon PE: the Bridge button (`pocket::BridgeView`): a tap turns the view for bridging,
     /// and back off (shown with "Bridge button" on the Touch page).
     Bridge,
+    /// Horizon PE: the game's own "H" (Control Hub) and "..." buttons, which stand side by side at
+    /// the top left: one entry in the layout, to move, size, fade and show in the editor
+    /// (`TouchControls::menu_buttons_xform`). The game draws them itself; this entry is drawn
+    /// only in the editor, as a box.
+    MenuButtons,
 }
 impl Control {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Move,
         Self::Sprint,
         Self::Jump,
@@ -85,6 +90,7 @@ impl Control {
         Self::Waypoints,
         Self::AddWaypoint,
         Self::Bridge,
+        Self::MenuButtons,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -107,6 +113,7 @@ impl Control {
             Self::Waypoints => "Waypoints",
             Self::AddWaypoint => "Add waypoint",
             Self::Bridge => "Bridge",
+            Self::MenuButtons => "Menu buttons (H, ...)",
         }
     }
 }
@@ -604,7 +611,11 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub avoid_cutout: bool,
     #[serde(deserialize_with = "deserialize_visibility")]
-    pub button_visibility: [u8; 19],
+    pub button_visibility: [u8; 20],
+    /// Horizon PE: the player placed the menu buttons (`Control::MenuButtons`) in this layout
+    /// (one flag for each of the three, as `layouts`): until then they stand where the game
+    /// draws them, whatever the GUI scale and the screen.
+    pub menu_buttons_placed: [bool; 3],
     pub horizontal_margin: f32,
     pub vertical_margin: f32,
     /// Which factory defaults this file has had (`DEFAULTS_REV`): older files get the newer
@@ -634,7 +645,7 @@ pub struct Settings {
     #[serde(default)]
     pub snap_to_grid: bool,
     #[serde(deserialize_with = "deserialize_layouts")]
-    pub layouts: [[Placement; 19]; 3],
+    pub layouts: [[Placement; 20]; 3],
 }
 /// The factory defaults' revision. 1: toggle sprint and inventory walk controls on.
 /// 3 (Horizon PE test builds only): Sneak's button was made a switch of its own, which fought
@@ -667,7 +678,7 @@ fn default_res_scale() -> u32 {
 // Append new buttons without resetting a player's existing ten-button layout.
 fn deserialize_layouts<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<[[Placement; 19]; 3], D::Error> {
+) -> Result<[[Placement; 20]; 3], D::Error> {
     let rows = Vec::<Vec<Placement>>::deserialize(deserializer)?;
     // A file with more controls than this app has (another edition's, whose own controls come
     // after these) reads too: the ones this app has are kept as they were placed.
@@ -699,17 +710,22 @@ fn deserialize_layouts<'de, D: serde::Deserializer<'de>>(
     }
     Ok(layouts)
 }
-fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 19], D::Error> {
+fn deserialize_visibility<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[u8; 20], D::Error> {
     let old = Vec::<u8>::deserialize(d)?;
     if old.len() < 12 {
         return Err(serde::de::Error::custom(
             "expected 12 or more visibility values",
         ));
     }
-    let mut values = [0; 19];
+    let mut values = [0; 20];
     let known = old.len().min(values.len());
     values[..known].copy_from_slice(&old[..known]);
     Ok(values)
+}
+/// Horizon PE: the layout's entry for the menu buttons (`Control::MenuButtons`) as the factory and
+/// "Reset" leave it: not a place on the screen, the mark of "not placed" (`sync_menu_buttons`).
+pub fn menu_buttons_default() -> Placement {
+    Placement::new(0.041, 0.047, 0.061)
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -739,6 +755,9 @@ impl Default for Settings {
             // The Bridge button: the top row's last, clear of where a thumb looks around
             // (`TouchControls::placement` stands it next after the row's last button shown).
             Placement::new(0.70, 0.055, 0.075),
+            // The menu buttons ("H" and "..."): where the game draws them until the player places
+            // them (`TouchControls::menu_buttons_placement`); this is only the entry's mark.
+            menu_buttons_default(),
         ];
         let mut layouts = [base; 3];
         layouts[2][Control::Sneak as usize] = Placement::new(0.13, 0.76, 0.10);
@@ -804,7 +823,8 @@ impl Default for Settings {
             ui_vibrate: false,
             show_control_hub: true,
             avoid_cutout: true,
-            button_visibility: [0; 19],
+            button_visibility: [0; 20],
+            menu_buttons_placed: [false; 3],
             horizontal_margin: 0.0,
             vertical_margin: 0.0,
             defaults_rev: DEFAULTS_REV,
@@ -2052,7 +2072,7 @@ impl Settings {
         self.control_style = style;
         match style {
             ControlStyle::Mcpe => {
-                self.button_visibility = [0; 19];
+                self.button_visibility = [0; 20];
                 self.custom_buttons.retain(|b| !b.layouts[0].use_goy_style);
             }
             ControlStyle::GoyControl => {

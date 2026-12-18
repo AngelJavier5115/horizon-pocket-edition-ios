@@ -445,6 +445,24 @@ impl Game<'_> {
     /// Horizon PE: the room a bigger hotbar has this frame: the surface in pixels, the HUD's
     /// area in it, pixels to a GUI pixel and pixels to a millimetre (0: the hotbar stays as it
     /// is, as with a mouse or a controller in hand, outside a world, or watching as a spectator).
+    /// Horizon PE: tells the touch controls where the game draws the "H" and "..." buttons at the
+    /// factory, and the buttons where the player put them (`MenuXform`): drawn and touched with
+    /// it this frame.
+    fn menu_buttons_sync(&mut self, in_menu: bool) {
+        let [w, h] = self.touch_size();
+        let b = HudBatch::new([w, h], self.settings.gui_scale_inputs());
+        let [left, top, ..] = self.button_safe_insets(&b);
+        let [x, y, cw, ch] = self.mobile.ui.legacy_cluster();
+        let tc = &mut self.mobile.controls;
+        tc.menu_cluster = [
+            (x + left) / b.width,
+            (y + top) / b.height,
+            cw / b.width,
+            ch / b.height,
+        ];
+        tc.sync_menu_buttons();
+        self.mobile.ui.menu_xform = tc.menu_buttons_xform([b.width, b.height], in_menu);
+    }
     fn big_hotbar_room(&self, shown: bool) -> ([f32; 2], [f32; 4], f32, f32) {
         let [w, h] = self.touch_size();
         let b = HudBatch::new([w, h], self.settings.gui_scale_inputs());
@@ -539,6 +557,7 @@ impl Game<'_> {
             .replace(now)
             .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
         let in_menu = self.pad_in_menu();
+        self.menu_buttons_sync(in_menu);
         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
         if self

@@ -192,6 +192,66 @@ enum Role {
     Button(Button),
 }
 
+/// Horizon PE: where the player put the game's own "H" and "..." buttons (`Control::MenuButtons`):
+/// what was drawn at the factory's place is scaled about a point (`about`, the centre of where
+/// the buttons stand at the factory), moved by `shift` (GUI pixels) and faded by `alpha`; a touch
+/// is asked of the buttons as it would have been where they were first drawn (`unmoved`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuXform {
+    pub shift: [f32; 2],
+    pub scale: [f32; 2],
+    pub alpha: f32,
+    /// Shown now: on a screen as the player set the buttons to show in menus, and in play as
+    /// they set them for the game.
+    pub shown: bool,
+}
+
+impl Default for MenuXform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl MenuXform {
+    /// The buttons where the factory draws them, whole and shown.
+    pub const IDENTITY: Self = Self {
+        shift: [0.0; 2],
+        scale: [1.0; 2],
+        alpha: 1.0,
+        shown: true,
+    };
+
+    /// What was drawn since `start`, carried to where the buttons are.
+    pub fn apply(&self, b: &mut HudBatch, start: usize, about: [f32; 2]) {
+        if self.scale != [1.0; 2] {
+            b.scale_since(start, about[0], about[1], self.scale[0], self.scale[1]);
+        }
+        b.translate_since(start, self.shift[0], self.shift[1]);
+        b.fade_since(start, self.alpha);
+    }
+
+    /// A point on the screen as it was before the buttons were moved: what a test of the
+    /// buttons' own places asks of it.
+    pub fn unmoved(&self, p: [f32; 2], about: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|axis| {
+            let scale = if self.scale[axis] > 0.0 {
+                self.scale[axis]
+            } else {
+                1.0
+            };
+            about[axis] + (p[axis] - self.shift[axis] - about[axis]) / scale
+        })
+    }
+
+    /// The rectangle `r` (x, y, width, height) of one of the buttons, where it is now.
+    pub fn moved_rect(&self, [x, y, w, h]: [f32; 4], about: [f32; 2]) -> [f32; 4] {
+        let at = |v: f32, axis: usize| {
+            about[axis] + (v - about[axis]) * self.scale[axis] + self.shift[axis]
+        };
+        [at(x, 0), at(y, 1), w * self.scale[0], h * self.scale[1]]
+    }
+}
+
 /// The factory top row from left to right, each control with its place (a fraction of the
 /// screen's width): the microphone, the five that were always there, and the two waypoint
 /// buttons.
@@ -283,6 +343,12 @@ pub struct TouchControls {
     /// Horizon PE: the hotbar's size, and where the Inventory button goes for it
     /// (`fit_big_hotbar`).
     pub hotbar_fit: pocket::HotbarFit,
+    /// Horizon PE: where the game draws the "H" and "..." buttons at the factory (x, y, width,
+    /// height as fractions of the screen), told by the game each frame; 0 until it has.
+    pub menu_cluster: [f32; 4],
+    /// Horizon PE: what the layout's entry for the menu buttons was set to, with the mode it was
+    /// set for, while the editor shows them at the factory's place (`sync_menu_buttons`).
+    menu_mirror: Option<(usize, layout::Placement)>,
     /// Snapshotted by a world gesture; drift cannot turn eating into mining.
     pub hold_uses_item: bool,
     pub holding_use: bool,
@@ -347,6 +413,8 @@ impl Default for TouchControls {
             toggle_crouch: false,
             pad_toggle_sneak: false,
             hotbar_fit: pocket::HotbarFit::default(),
+            menu_cluster: [0.0; 4],
+            menu_mirror: None,
             hold_uses_item: false,
             holding_use: false,
             holding: false,
@@ -593,6 +661,13 @@ impl TouchControls {
         if !self.in_app(c) {
             return false;
         }
+        // Horizon PE: the menu buttons are drawn and touched by the game itself, never as a
+        // control of these: the editor shows them to be placed.
+        if c == Control::MenuButtons {
+            return self.editor.is_some()
+                && self.settings.control_style == ControlStyle::Mcpe
+                && self.settings.button_visibility[c as usize] != 2;
+        }
         if c == Control::Shield && !self.shield_available && self.editor.is_none() {
             return false;
         }
@@ -648,6 +723,9 @@ impl TouchControls {
         }
     }
     pub fn placement(&self, c: Control) -> layout::Placement {
+        if c == Control::MenuButtons {
+            return self.menu_buttons_placement();
+        }
         let mut p = self.settings.placement(c);
         let factory_swap = c == Control::Offhand
             && self.settings.layouts[self.settings.mode.index()][c as usize].center == [0.80, 0.96]
@@ -780,6 +858,146 @@ impl TouchControls {
     fn bridge_is_factory(&self) -> bool {
         let saved = self.settings.layouts[self.settings.mode.index()][Control::Bridge as usize];
         saved.center == [0.70, 0.055] && saved.size == 0.075
+    }
+    /// Horizon PE: the player has placed the menu buttons in this layout. Not so while the layout's
+    /// entry is what the editor was shown (`sync_menu_buttons`), or the factory's mark.
+    fn menu_buttons_placed_now(&self) -> bool {
+        let mode = self.settings.mode.index();
+        let raw = self.settings.layouts[mode][Control::MenuButtons as usize];
+        if raw == layout::menu_buttons_default() {
+            return false;
+        }
+        if self.settings.menu_buttons_placed[mode] {
+            return true;
+        }
+        matches!(self.menu_mirror, Some((m, mirror)) if m == mode && !same_place(&raw, &mirror))
+    }
+    /// Horizon PE: the menu buttons stand where the game draws them, as the factory has it.
+    pub fn menu_buttons_factory(&self) -> bool {
+        !self.menu_buttons_placed_now()
+    }
+    /// Whether the game has told where it draws them.
+    fn menu_cluster_known(&self) -> bool {
+        self.menu_cluster[2] > 0.0 && self.menu_cluster[3] > 0.0
+    }
+    /// The menu buttons where the game draws them: the whole of the two as one box.
+    fn menu_buttons_factory_placement(&self) -> layout::Placement {
+        if !self.menu_cluster_known() {
+            return layout::menu_buttons_default();
+        }
+        let [x, y, w, h] = self.menu_cluster;
+        let mut p = layout::Placement::new(x + w / 2.0, y + h / 2.0, h);
+        p.width_ratio = w * self.aspect() / h;
+        p.opacity = 1.0;
+        p.visible_in_game = true;
+        p.visible_in_menu = true;
+        p
+    }
+    /// Where the menu buttons are, as a placement (fractions of the screen): the factory's, or the
+    /// player's, kept on the screen.
+    fn menu_buttons_placement(&self) -> layout::Placement {
+        if !self.menu_buttons_placed_now() {
+            return self.menu_buttons_factory_placement();
+        }
+        let mut p = self.settings.placement(Control::MenuButtons);
+        let aspect = self.aspect();
+        let half = [
+            p.size * p.width_ratio / aspect / 2.0,
+            p.size * p.height_ratio / 2.0,
+        ];
+        p.center = std::array::from_fn(|axis| {
+            p.center[axis].clamp(half[axis].min(0.5), (1.0 - half[axis]).max(0.5))
+        });
+        p
+    }
+    /// Horizon PE: every frame, before the menu buttons are drawn or touched. While the editor is
+    /// open and they stand where the factory draws them, the layout's entry is set to that place
+    /// (what the editor then changes starts from where the buttons are); when the entry has
+    /// changed from it, the player placed them (`menu_buttons_placed`); when the editor is shut
+    /// and nothing changed, the entry is the factory's mark again, as it is saved.
+    pub fn sync_menu_buttons(&mut self) {
+        let mode = self.settings.mode.index();
+        let slot = Control::MenuButtons as usize;
+        let raw = self.settings.layouts[mode][slot];
+        let mark = layout::menu_buttons_default();
+        if self.settings.menu_buttons_placed[mode] {
+            if raw == mark {
+                // "Reset" in the editor: the factory's again.
+                self.settings.menu_buttons_placed[mode] = false;
+            }
+            self.menu_mirror = None;
+            return;
+        }
+        if let Some((m, mirror)) = self.menu_mirror
+            && m == mode
+            && !same_place(&raw, &mirror)
+            && raw != mark
+        {
+            self.settings.menu_buttons_placed[mode] = true;
+            self.menu_mirror = None;
+            return;
+        }
+        if self.editor.is_some()
+            && self.settings.control_style == ControlStyle::Mcpe
+            && self.menu_cluster_known()
+        {
+            let mut seed = self.menu_buttons_factory_placement();
+            if self.settings.left_handed {
+                seed.center[0] = 1.0 - seed.center[0];
+            }
+            self.settings.layouts[mode][slot] = seed;
+            self.menu_mirror = Some((mode, seed));
+            // Not a change of the player's: the editor's check for unsaved changes, and its
+            // Cancel, start from it too.
+            if let Some(e) = self.editor.as_mut() {
+                e.original.layouts[mode][slot] = seed;
+            }
+        } else if let Some((m, mirror)) = self.menu_mirror.take()
+            && m == mode
+            && same_place(&raw, &mirror)
+        {
+            self.settings.layouts[mode][slot] = mark;
+        }
+    }
+    /// Horizon PE: where the game's "H" and "..." buttons are drawn and touched this frame, from
+    /// where the player put them: `gui` is the screen's size in GUI pixels.
+    pub fn menu_buttons_xform(&self, gui: [f32; 2], in_menu: bool) -> MenuXform {
+        if self.settings.control_style != ControlStyle::Mcpe {
+            return MenuXform::IDENTITY;
+        }
+        let factory = self.menu_buttons_factory();
+        let raw = self.settings.layouts[self.settings.mode.index()][Control::MenuButtons as usize];
+        let (in_game_on, in_menu_on) = if factory {
+            (true, true)
+        } else {
+            (raw.visible_in_game, raw.visible_in_menu)
+        };
+        let shown = if in_menu {
+            in_menu_on
+        } else {
+            in_game_on && self.settings.button_visibility[Control::MenuButtons as usize] != 2
+        };
+        let [lx, ly, lw, lh] = self.menu_cluster;
+        if factory || !self.menu_cluster_known() {
+            return MenuXform {
+                shown,
+                ..MenuXform::IDENTITY
+            };
+        }
+        let p = self.menu_buttons_placement();
+        let aspect = self.aspect();
+        MenuXform {
+            shift: [
+                (p.center[0] - (lx + lw / 2.0)) * gui[0],
+                (p.center[1] - (ly + lh / 2.0)) * gui[1],
+            ],
+            scale: [
+                (p.size * p.width_ratio / aspect / lw).clamp(0.25, 4.0),
+                (p.size * p.height_ratio / lh).clamp(0.25, 4.0),
+            ],
+            alpha: p.opacity.clamp(0.0, 1.0),
+            shown,
+        }
     }
     /// Horizon PE: the Inventory button is where the factory put it, at the hotbar's right end
     /// (the left one for a left hand).
@@ -1064,7 +1282,8 @@ impl TouchControls {
                     | Control::Zoom
                     | Control::Waypoints
                     | Control::AddWaypoint
-                    | Control::Bridge => "gui",
+                    | Control::Bridge
+                    | Control::MenuButtons => "gui",
                     Control::Inventory => "ui/more-dots",
                     Control::Settings => "ui/gear",
                     Control::Offhand | Control::Shield => "ui/joystick_knob",
@@ -1087,6 +1306,10 @@ impl TouchControls {
                     Control::Bridge => {
                         let on = (pressed || self.bridge_on) && self.editor.is_none();
                         bridge_button(b, a, bounds, on, color);
+                    }
+                    Control::MenuButtons => {
+                        let [nx, ny, nw, nh] = p.rect(self.aspect());
+                        menu_buttons_box(b, a, [nx * w, ny * h, nw * w, nh * h], color);
                     }
                     Control::Offhand | Control::Shield => {
                         let label = if control == Control::Offhand {
@@ -2252,6 +2475,7 @@ pub fn draw_single_mcpe_control(
         Control::Waypoints => "ui/waypoints_icon",
         Control::AddWaypoint => "ui/add_waypoint_icon",
         Control::Bridge => "ui/bridge_icon",
+        Control::MenuButtons => "ui/more-dots",
     };
     match control {
         Control::Chat if a.sprites.contains_key("gui/bedrock/gui") => {
@@ -2268,6 +2492,7 @@ pub fn draw_single_mcpe_control(
         Control::Waypoints => waypoint_button(b, a, bounds, false, color),
         Control::AddWaypoint => waypoint_button(b, a, bounds, true, color),
         Control::Bridge => bridge_button(b, a, bounds, pressed, color),
+        Control::MenuButtons => menu_buttons_box(b, a, [x, y, w, h], color),
         Control::Offhand | Control::Shield => {
             let label = if control == Control::Offhand {
                 "Swap"
@@ -2577,6 +2802,28 @@ fn line(
     }
 }
 /// Starling utility plates, with monochrome glyphs matching the other controls.
+/// Horizon PE: two entries of the layout for the menu buttons are the same place to the player:
+/// the editor writes back what it read, rounded a little in its own way.
+fn same_place(a: &layout::Placement, b: &layout::Placement) -> bool {
+    let near = |x: f32, y: f32| (x - y).abs() < 1e-4;
+    near(a.center[0], b.center[0])
+        && near(a.center[1], b.center[1])
+        && near(a.size, b.size)
+        && near(a.opacity, b.opacity)
+        && near(a.width_ratio, b.width_ratio)
+        && near(a.height_ratio, b.height_ratio)
+        && a.visible_in_game == b.visible_in_game
+        && a.visible_in_menu == b.visible_in_menu
+}
+
+/// Horizon PE: the menu buttons in the editor: the "H" and the "..." as the game draws them, side
+/// by side in the box they stand in (the game's own two, 33 and 33 GUI pixels with 3 between).
+fn menu_buttons_box(b: &mut HudBatch, a: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
+    let each = w * 33.0 / 69.0;
+    text_button(b, a, [x, y, each, h], "H", false, color, false);
+    text_button(b, a, [x + w - each, y, each, h], "...", false, color, false);
+}
+
 fn starling_utility(
     b: &mut HudBatch,
     a: &HudAtlas,
@@ -3478,7 +3725,7 @@ mod tests {
         let settings = Settings::default();
         let mut old = serde_json::to_value(&settings).unwrap();
         for row in old["layouts"].as_array_mut().unwrap() {
-            assert_eq!(row.as_array().unwrap().len(), 19);
+            assert_eq!(row.as_array().unwrap().len(), 20);
             row.as_array_mut().unwrap().truncate(14);
         }
         old["button_visibility"]
@@ -3508,7 +3755,7 @@ mod tests {
         let again: Settings =
             serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
         assert_eq!(again.layouts, settings.layouts);
-        assert_eq!(Control::ALL.len(), 19);
+        assert_eq!(Control::ALL.len(), 20);
         assert_eq!(Control::ALL[Control::Voice as usize], Control::Voice);
     }
     #[test]
@@ -4131,6 +4378,157 @@ mod tests {
     /// off (or held); the two waypoint buttons right of the top row, taps. Each is there only
     /// while a mod it is for is in the app and on (and in the editor while one is in the app),
     /// and a layout saved before them loads whole with them at their places.
+    /// Horizon PE: the game's "H" and "..." buttons stand where it draws them until the player
+    /// places them, whatever the screen: nothing moved, scaled or faded; the editor lists them
+    /// but a play does not take them for controls.
+    #[test]
+    fn the_menu_buttons_stand_where_the_game_draws_them_until_placed() {
+        let mut touch = TouchControls::default();
+        touch.viewport(2400, 1080);
+        // The game draws the two at (3, 3), 69 x 20 GUI pixels, on a 640 x 288 view.
+        touch.menu_cluster = [3.0 / 640.0, 3.0 / 288.0, 69.0 / 640.0, 20.0 / 288.0];
+        assert!(touch.menu_buttons_factory());
+        let p = touch.placement(Control::MenuButtons);
+        assert!((p.center[0] - 37.5 / 640.0).abs() < 1e-5, "{p:?}");
+        assert!((p.center[1] - 13.0 / 288.0).abs() < 1e-5, "{p:?}");
+        let [_, _, w, h] = p.rect(touch.aspect());
+        assert!((w - 69.0 / 640.0).abs() < 1e-5 && (h - 20.0 / 288.0).abs() < 1e-5);
+        let gui = [640.0, 288.0];
+        assert_eq!(touch.menu_buttons_xform(gui, false), MenuXform::IDENTITY);
+        assert!(!touch.visible(Control::MenuButtons), "the game draws them");
+        // Hidden in the editor's list: not shown in play, still on a screen.
+        touch.settings.button_visibility[Control::MenuButtons as usize] = 2;
+        assert!(!touch.menu_buttons_xform(gui, false).shown);
+        assert!(touch.menu_buttons_xform(gui, true).shown);
+        // The game has not told yet where it draws them: the mark, and nothing moves.
+        let mut early = TouchControls::default();
+        early.viewport(2400, 1080);
+        assert!(early.menu_buttons_factory());
+        assert_eq!(early.menu_buttons_xform(gui, false), MenuXform::IDENTITY);
+        assert_eq!(
+            early.placement(Control::MenuButtons),
+            layout::menu_buttons_default()
+        );
+    }
+
+    /// Horizon PE: in the editor the menu buttons are a box to move, size and fade like the
+    /// others; a tap on it places nothing, a drag does, and Reset gives the factory's back.
+    #[test]
+    fn the_menu_buttons_are_placed_in_the_editor() {
+        let mut touch = TouchControls::default();
+        touch.viewport(2400, 1080);
+        touch.menu_cluster = [0.40, 0.30, 0.10, 0.07];
+        let mode = touch.settings.mode.index();
+        let slot = Control::MenuButtons as usize;
+        let mark = layout::menu_buttons_default();
+        touch.sync_menu_buttons();
+        assert_eq!(touch.settings.layouts[mode][slot], mark);
+        touch.open_editor();
+        touch.sync_menu_buttons();
+        assert!(touch.visible(Control::MenuButtons));
+        // The editor is shown where they are, and that is no change of the player's.
+        let seeded = touch.settings.layouts[mode][slot];
+        assert_ne!(seeded, mark);
+        assert_eq!(touch.editor.as_ref().unwrap().original.layouts[mode][slot], seeded);
+        assert!(touch.menu_buttons_factory());
+        let at = touch.placement(Control::MenuButtons).center;
+        assert!((at[0] - 0.45).abs() < 1e-5 && (at[1] - 0.335).abs() < 1e-5, "{at:?}");
+        // A tap on the box moves nothing.
+        touch.edit_touch(7, at, true, false);
+        touch.edit_touch(7, at, false, true);
+        touch.sync_menu_buttons();
+        assert!(touch.menu_buttons_factory());
+        // A drag places them.
+        touch.edit_touch(8, at, true, false);
+        touch.edit_touch(8, [0.75, 0.25], false, true);
+        touch.sync_menu_buttons();
+        assert!(!touch.menu_buttons_factory());
+        assert!(touch.settings.menu_buttons_placed[mode]);
+        let p = touch.placement(Control::MenuButtons);
+        assert!((p.center[0] - 0.75).abs() < 1e-4 && (p.center[1] - 0.25).abs() < 1e-4, "{p:?}");
+        // The game draws them moved by that much, the same size, whole.
+        let gui = [640.0, 288.0];
+        let x = touch.menu_buttons_xform(gui, false);
+        assert!((x.shift[0] - 0.30 * 640.0).abs() < 0.05, "{x:?}");
+        assert!((x.shift[1] + 0.085 * 288.0).abs() < 0.05, "{x:?}");
+        assert!(x.scale.iter().all(|s| (s - 1.0).abs() < 1e-3), "{x:?}");
+        assert_eq!(x.alpha, 1.0);
+        assert!(x.shown);
+        // Kept as it was placed once the editor is shut, whatever the game's cluster is.
+        touch.editor = None;
+        touch.menu_cluster = [0.01, 0.02, 0.2, 0.1];
+        touch.sync_menu_buttons();
+        assert!(!touch.menu_buttons_factory());
+        let again = touch.placement(Control::MenuButtons);
+        assert!((again.center[0] - 0.75).abs() < 1e-4, "{again:?}");
+        // Reset in the editor (the layout's entry back as the factory has it): not placed.
+        touch.settings.layouts[mode][slot] = mark;
+        touch.sync_menu_buttons();
+        assert!(touch.menu_buttons_factory());
+        assert!(!touch.settings.menu_buttons_placed[mode]);
+    }
+
+    /// Horizon PE: a screen the editor was shut on without a change leaves the layout's entry as
+    /// the factory has it, so it is saved so; Cancel after a change does too.
+    #[test]
+    fn the_menu_buttons_entry_is_the_marks_again_when_the_editor_shuts_unchanged() {
+        let mut touch = TouchControls::default();
+        touch.viewport(2400, 1080);
+        touch.menu_cluster = [0.40, 0.30, 0.10, 0.07];
+        let mode = touch.settings.mode.index();
+        let slot = Control::MenuButtons as usize;
+        let mark = layout::menu_buttons_default();
+        touch.open_editor();
+        touch.sync_menu_buttons();
+        assert_ne!(touch.settings.layouts[mode][slot], mark);
+        touch.editor = None;
+        touch.sync_menu_buttons();
+        assert_eq!(touch.settings.layouts[mode][slot], mark);
+        assert!(touch.menu_buttons_factory());
+        // A change, then Cancel (the settings as the editor was opened on).
+        touch.open_editor();
+        touch.sync_menu_buttons();
+        let at = touch.placement(Control::MenuButtons).center;
+        touch.edit_touch(5, at, true, false);
+        touch.edit_touch(5, [0.6, 0.2], false, true);
+        let original = touch.editor.as_ref().unwrap().original.clone();
+        touch.settings = original;
+        touch.editor = None;
+        touch.sync_menu_buttons();
+        assert_eq!(touch.settings.layouts[mode][slot], mark);
+        assert!(touch.menu_buttons_factory());
+        assert!(!touch.settings.menu_buttons_placed[mode]);
+    }
+
+    /// Horizon PE: the transform of the menu buttons moves a drawing, and a touch is asked of the
+    /// place the drawing came from.
+    #[test]
+    fn a_menu_buttons_transform_and_its_touches_agree() {
+        let x = MenuXform {
+            shift: [100.0, -20.0],
+            scale: [2.0, 1.5],
+            alpha: 0.5,
+            shown: true,
+        };
+        let about = [37.5, 13.0];
+        for point in [[3.0, 3.0], [37.5, 13.0], [72.0, 23.0]] {
+            let there = [
+                about[0] + (point[0] - about[0]) * 2.0 + 100.0,
+                about[1] + (point[1] - about[1]) * 1.5 - 20.0,
+            ];
+            let back = x.unmoved(there, about);
+            assert!((back[0] - point[0]).abs() < 1e-4 && (back[1] - point[1]).abs() < 1e-4);
+        }
+        // The factory's "H" (3, 3, 33 x 20) is at the left end of the moved box.
+        let [rx, ry, rw, rh] = x.moved_rect([3.0, 3.0, 33.0, 20.0], about);
+        assert!((rx - (37.5 + (3.0 - 37.5) * 2.0 + 100.0)).abs() < 1e-4);
+        assert!((ry - (13.0 + (3.0 - 13.0) * 1.5 - 20.0)).abs() < 1e-4);
+        assert_eq!([rw, rh], [66.0, 30.0]);
+        // Whole and unmoved: the point is the point.
+        let same = MenuXform::IDENTITY;
+        assert_eq!(same.unmoved([5.0, 6.0], about), [5.0, 6.0]);
+    }
+
     #[test]
     fn the_zoom_and_waypoint_buttons_show_with_their_mods_and_join_old_layouts() {
         let mut touch = TouchControls::default();
@@ -4264,7 +4662,7 @@ mod tests {
         for voice in [false, true] {
             touch.voice_in_app = voice;
             let listed = touch.palette();
-            assert_eq!(listed.len(), if voice { 19 } else { 18 });
+            assert_eq!(listed.len(), if voice { 20 } else { 19 });
             let places: Vec<_> = (0..listed.len()).map(editor::palette_rect).collect();
             for (i, a) in places.iter().enumerate() {
                 assert!(
