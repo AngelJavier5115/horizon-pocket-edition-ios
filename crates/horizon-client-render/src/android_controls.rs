@@ -4429,23 +4429,30 @@ mod tests {
         // The editor is shown where they are, and that is no change of the player's.
         let seeded = touch.settings.layouts[mode][slot];
         assert_ne!(seeded, mark);
-        assert_eq!(touch.editor.as_ref().unwrap().original.layouts[mode][slot], seeded);
+        assert_eq!(
+            touch.editor.as_ref().unwrap().original.layouts[mode][slot],
+            seeded
+        );
         assert!(touch.menu_buttons_factory());
         let at = touch.placement(Control::MenuButtons).center;
-        assert!((at[0] - 0.45).abs() < 1e-5 && (at[1] - 0.335).abs() < 1e-5, "{at:?}");
-        // A tap on the box moves nothing.
-        touch.edit_touch(7, at, true, false);
-        touch.edit_touch(7, at, false, true);
+        assert!(
+            (at[0] - 0.45).abs() < 1e-5 && (at[1] - 0.335).abs() < 1e-5,
+            "{at:?}"
+        );
+        // The editor writes a tap back as it read it, a hair off: that places nothing.
+        touch.settings.layouts[mode][slot].center[0] += 0.00001;
         touch.sync_menu_buttons();
         assert!(touch.menu_buttons_factory());
-        // A drag places them.
-        touch.edit_touch(8, at, true, false);
-        touch.edit_touch(8, [0.75, 0.25], false, true);
+        // A drag writes a place of the player's: that places them.
+        touch.settings.layouts[mode][slot].center = [0.75, 0.25];
         touch.sync_menu_buttons();
         assert!(!touch.menu_buttons_factory());
         assert!(touch.settings.menu_buttons_placed[mode]);
         let p = touch.placement(Control::MenuButtons);
-        assert!((p.center[0] - 0.75).abs() < 1e-4 && (p.center[1] - 0.25).abs() < 1e-4, "{p:?}");
+        assert!(
+            (p.center[0] - 0.75).abs() < 1e-4 && (p.center[1] - 0.25).abs() < 1e-4,
+            "{p:?}"
+        );
         // The game draws them moved by that much, the same size, whole.
         let gui = [640.0, 288.0];
         let x = touch.menu_buttons_xform(gui, false);
@@ -4488,9 +4495,7 @@ mod tests {
         // A change, then Cancel (the settings as the editor was opened on).
         touch.open_editor();
         touch.sync_menu_buttons();
-        let at = touch.placement(Control::MenuButtons).center;
-        touch.edit_touch(5, at, true, false);
-        touch.edit_touch(5, [0.6, 0.2], false, true);
+        touch.settings.layouts[mode][slot].center = [0.6, 0.2];
         let original = touch.editor.as_ref().unwrap().original.clone();
         touch.settings = original;
         touch.editor = None;

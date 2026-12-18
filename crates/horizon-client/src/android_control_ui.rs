@@ -1170,8 +1170,7 @@ impl TouchUi {
                 return None;
             }
             let [cx, cy, cw, ch] = self.legacy_cluster();
-            self.menu_xform
-                .unmoved(p, [cx + cw / 2.0, cy + ch / 2.0])
+            self.menu_xform.unmoved(p, [cx + cw / 2.0, cy + ch / 2.0])
         };
         let p = [
             p[0] + if self.hub_visible { 0. } else { 36. },
@@ -3215,11 +3214,8 @@ impl TouchUi {
             // Horizon PE: the "H" where the player put it (`MenuXform`).
             if settings.control_style == ControlStyle::Mcpe {
                 let [cx, cy, cw, ch] = self.legacy_cluster();
-                self.menu_xform.apply(
-                    &mut *ui.batch,
-                    bubble_start,
-                    [cx + cw / 2.0, cy + ch / 2.0],
-                );
+                self.menu_xform
+                    .apply(&mut *ui.batch, bubble_start, [cx + cw / 2.0, cy + ch / 2.0]);
             }
         }
 
@@ -4680,7 +4676,9 @@ fn hud_editor_lists(
     if tc.settings.control_style == ControlStyle::GoyControl && c != Control::Move {
         return false;
     }
-    tc.in_app(c) && (tc.visible(c) || ed.show_hidden)
+    // Horizon PE: the menu buttons are listed whenever the editor is (they are no control of a
+    // play: `visible` says so while the editor's touch handler holds the editor out of `tc`).
+    tc.in_app(c) && (tc.visible(c) || ed.show_hidden || c == Control::MenuButtons)
 }
 
 fn push_undo_snapshot(

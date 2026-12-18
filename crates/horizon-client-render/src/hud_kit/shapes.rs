@@ -301,12 +301,24 @@ mod tests {
         let start = b.vertices.len();
         b.fill(&atlas, 5.0, 5.0, 4.0, 4.0, rgba(10, 20, 30, 200));
         b.fade_since(start, 0.5);
-        assert!(b.vertices[..start].iter().all(|v| v.color == rgba(10, 20, 30, 200)));
-        assert!(b.vertices[start..].iter().all(|v| v.color == rgba(10, 20, 30, 100)));
+        assert!(
+            b.vertices[..start]
+                .iter()
+                .all(|v| v.color == rgba(10, 20, 30, 200))
+        );
+        assert!(
+            b.vertices[start..]
+                .iter()
+                .all(|v| v.color == rgba(10, 20, 30, 100))
+        );
         // Whole, or not a number: untouched; nothing: gone.
         b.fade_since(start, 1.0);
         b.fade_since(start, f32::NAN);
-        assert!(b.vertices[start..].iter().all(|v| v.color == rgba(10, 20, 30, 100)));
+        assert!(
+            b.vertices[start..]
+                .iter()
+                .all(|v| v.color == rgba(10, 20, 30, 100))
+        );
         b.fade_since(start, 0.0);
         assert!(b.vertices[start..].iter().all(|v| v.color >> 24 == 0));
     }
