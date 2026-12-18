@@ -99,7 +99,17 @@ pub fn load(guest: &mut Guest, world: &Path) -> bool {
             from_other = true;
         }
     }
-    remember_identity(guest, world);
+    // A guest that is new here and came in under an offline name, from a build that saved it
+    // under its account (the host signed out since): the UUID its login said was its own.
+    if found.is_none()
+        && let Some(claimed) = claim_of(&guest.name).filter(|&uuid| uuid != guest.uuid)
+        && let Some(theirs) = read_player_file(&path(world, claimed))
+    {
+        found = Some(theirs);
+        from_other = true;
+        remember_identity(&guest.name, claimed, world);
+    }
+    remember_identity(&guest.name, guest.uuid, world);
     let Some(mut tag) = found else {
         return false;
     };
@@ -156,12 +166,33 @@ fn other_identities(guest: &Guest, world: &Path) -> Vec<u128> {
     all
 }
 
+/// The UUIDs guests of an offline-mode world said were theirs in their login (`claim`), by
+/// lowercase name. An offline host takes the name and ignores the UUID; the UUID tells which
+/// file a build that saved the guest under its account left.
+static CLAIMED: std::sync::Mutex<std::collections::BTreeMap<String, u128>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Note the UUID a guest's login came with, when the host did not use it. Only a real
+/// account's (version 4) is kept: an offline one is version 3.
+pub fn claim(name: &str, uuid: u128) {
+    if (uuid >> 76) & 0xf != 4 {
+        return;
+    }
+    if let Ok(mut claimed) = CLAIMED.lock() {
+        claimed.insert(name.to_lowercase(), uuid);
+    }
+}
+
+fn claim_of(name: &str) -> Option<u128> {
+    CLAIMED.lock().ok()?.get(&name.to_lowercase()).copied()
+}
+
 /// Write down that this name came with this UUID, so a later visit under another finds the
 /// file (only when it is new: a join writes nothing of the usual kind).
-fn remember_identity(guest: &Guest, world: &Path) {
+fn remember_identity(name: &str, uuid: u128, world: &Path) {
     let mut names = read_names(world);
-    let hex = format!("{:032x}", guest.uuid);
-    let seen = names.entry(guest.name.to_lowercase()).or_default();
+    let hex = format!("{uuid:032x}");
+    let seen = names.entry(name.to_lowercase()).or_default();
     if seen.contains(&hex) {
         return;
     }
@@ -897,6 +928,47 @@ mod tests {
                 "{uuid:x}"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue 14: the host signed out, so a signed-in guest comes in under its offline name;
+    /// its login still says its account's UUID, which names the file its items are in.
+    #[test]
+    fn a_guest_saved_under_its_account_is_found_by_the_uuid_its_login_said() {
+        let dir = world("guest-claimed");
+        let account = 0x1234_5678_9abc_4def_8123_4567_89ab_cdef;
+        save(&holding(account, "minecraft:diamond", 5), &dir);
+        let mut g = guest();
+        g.name = "Claimant".into();
+        g.uuid = horizon_protocol::crypto::offline_uuid("Claimant");
+        claim("Claimant", account);
+        assert!(load(&mut g, &dir));
+        assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
+        // Written down: the next visit finds it without the login's word.
+        assert_eq!(
+            other_identities(&g, &dir),
+            vec![account],
+            "the name is known with the account's UUID now"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_guest_with_a_file_of_its_own_keeps_it_and_an_offline_claim_is_ignored() {
+        let dir = world("guest-claimed-own");
+        let account = 0x1234_5678_9abc_4def_8123_4567_89ab_cdee;
+        let offline = horizon_protocol::crypto::offline_uuid("Keeper");
+        save(&holding(account, "minecraft:diamond", 5), &dir);
+        save(&holding(offline, "minecraft:gold_ingot", 7), &dir);
+        let mut g = guest();
+        g.name = "Keeper".into();
+        g.uuid = offline;
+        claim("Keeper", account);
+        assert!(load(&mut g, &dir));
+        assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)));
+        // An offline UUID (version 3) is nobody's account: not kept.
+        claim("Nobody", horizon_protocol::crypto::offline_uuid("Other"));
+        assert_eq!(claim_of("Nobody"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

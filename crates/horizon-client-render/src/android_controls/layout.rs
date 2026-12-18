@@ -904,10 +904,17 @@ impl Settings {
     pub fn load() -> Self {
         Self::load_from(std::path::Path::new("horizon-touch.json"))
     }
+    /// Horizon PE: a settings file read, a byte-order mark first dropped: a layout saved by
+    /// Notepad or sent by a chat app has one, and `serde_json` takes it for no JSON at all, so
+    /// the file was left out of the list without a word (issue 43).
+    fn parse_file(bytes: &[u8]) -> Option<Self> {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        serde_json::from_slice(bytes).ok()
+    }
     pub fn load_from(path: &std::path::Path) -> Self {
         let mut s: Self = std::fs::read(path)
             .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| Self::parse_file(&b))
             .unwrap_or_default();
         // Settings saved before toggle sprint and inventory walk controls were on by default get
         // them on once; turned off afterwards, they stay off.
@@ -1209,7 +1216,7 @@ impl Settings {
         let needs_default = !default_path.is_file()
             || std::fs::read(&default_path)
                 .ok()
-                .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
+                .and_then(|b| Self::parse_file(&b))
                 .is_none_or(|s| s.control_style != style || s.preset_id != "default");
         if needs_default {
             let def = Self::default_for_style(style);
@@ -1239,7 +1246,7 @@ impl Settings {
                     continue;
                 }
                 if let Ok(bytes) = std::fs::read(entry.path())
-                    && let Ok(mut parsed) = serde_json::from_slice::<Self>(&bytes)
+                    && let Some(mut parsed) = Self::parse_file(&bytes)
                     && parsed.control_style == style
                 {
                     parsed.preset_id = clean.clone();
@@ -1276,7 +1283,7 @@ impl Settings {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(entry.path())
-                && let Ok(mut parsed) = serde_json::from_slice::<Self>(&bytes)
+                && let Some(mut parsed) = Self::parse_file(&bytes)
             {
                 if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
                     parsed.preset_name = stem.to_owned();
@@ -1286,6 +1293,44 @@ impl Settings {
                 parsed.sanitize();
                 if parsed.save_to(&target).is_ok() {
                     let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        // Horizon PE: a preset of this style put in the Controls folder itself, or in the other
+        // style's folder, moves to where this style looks: "I added a control to the Controls
+        // folder and it does not show in the game" (issue 43). A file of the other style stays
+        // for the other style's list.
+        let other = match style {
+            ControlStyle::Mcpe => ControlStyle::GoyControl,
+            ControlStyle::GoyControl => ControlStyle::Mcpe,
+        };
+        for dir in [game_home.join("controls"), Self::system_dir(game_home, other)] {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                    continue;
+                }
+                let fname = entry.file_name().to_string_lossy().into_owned();
+                let Some(stem) = fname.strip_suffix(".json") else {
+                    continue;
+                };
+                let clean = Self::sanitize_profile_name(stem);
+                let target = sys_dir.join(format!("{clean}.json"));
+                if clean == "default" || target.exists() {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(entry.path())
+                    && let Some(mut parsed) = Self::parse_file(&bytes)
+                    && parsed.control_style == style
+                {
+                    if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
+                        parsed.preset_name = stem.to_owned();
+                    }
+                    parsed.preset_id = clean.clone();
+                    parsed.active_profile = clean;
+                    parsed.sanitize();
+                    if parsed.save_to(&target).is_ok() {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
                 }
             }
         }
@@ -1321,7 +1366,7 @@ impl Settings {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(entry.path())
-                && let Ok(parsed) = serde_json::from_slice::<Self>(&bytes)
+                && let Some(parsed) = Self::parse_file(&bytes)
             {
                 let name =
                     if parsed.preset_name.trim().is_empty() || parsed.preset_name == "Default" {
@@ -2523,6 +2568,37 @@ mod tests {
         // A second listing keeps one of it.
         let again = Settings::list_presets(&tmp, ControlStyle::Mcpe);
         assert_eq!(again.iter().filter(|p| p.id == "my-layout").count(), 1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Issue 43: a layout put in the Controls folder, or sent by an app that writes a
+    /// byte-order mark, showed nowhere.
+    #[test]
+    fn a_preset_in_the_controls_folder_or_with_a_byte_order_mark_is_listed() {
+        let tmp = std::env::temp_dir().join(format!("horizon-misplaced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let goy = Settings {
+            control_style: ControlStyle::GoyControl,
+            button_scale: 1.3,
+            ..Settings::default()
+        };
+        // In the Controls folder itself, and in the other style's folder.
+        goy.save_to(&tmp.join("controls/Pad Layout.json")).unwrap();
+        goy.save_to(&tmp.join("controls/mcpe/Strayed.json")).unwrap();
+        // With a byte-order mark, as Notepad writes it.
+        let mut marked = b"\xEF\xBB\xBF".to_vec();
+        marked.extend(serde_json::to_vec(&goy).unwrap());
+        std::fs::create_dir_all(tmp.join("controls/goycontrol")).unwrap();
+        std::fs::write(tmp.join("controls/goycontrol/Marked.json"), marked).unwrap();
+        let listed = Settings::list_presets(&tmp, ControlStyle::GoyControl);
+        for id in ["pad-layout", "strayed", "marked"] {
+            assert!(listed.iter().any(|p| p.id == id), "{id}: {listed:?}");
+        }
+        let loaded = Settings::load_preset(&tmp, ControlStyle::GoyControl, "pad-layout");
+        assert_eq!(loaded.button_scale, 1.3);
+        // The other style's list is not given them.
+        let mcpe = Settings::list_presets(&tmp, ControlStyle::Mcpe);
+        assert!(mcpe.iter().all(|p| p.id == "default"), "{mcpe:?}");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

@@ -163,7 +163,7 @@ const NOTES: &[Notes] = &[
             "On a friend's world, your items come back after the host signs in or out.",
             "Attack no longer stays on after a finger lifts as a screen opens.",
             "A resource pack that lists a Java mod as required now installs without it.",
-            "A control preset copied in by hand now loads under its own name.",
+            "A control layout copied into the Controls folder now shows up and loads.",
             "JEI is gone from the Catalog: its author took the mod's files down.",
         ],
         // 1.1.4, 1.1.3, 1.1.2, 1.1.1 and 1.1.0 came out days before: their news is said again,
