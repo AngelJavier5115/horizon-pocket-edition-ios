@@ -517,7 +517,13 @@ pub fn mend_selection(draws: &mut Vec<GuiDraw>, how: SelectionIndicator, square:
         return;
     };
     let GuiDraw::Sprite {
-        x, y, w, h, color, blend, ..
+        x,
+        y,
+        w,
+        h,
+        color,
+        blend,
+        ..
     } = draws[at].clone()
     else {
         return;
@@ -563,7 +569,7 @@ pub const SQUARE_SPRITE_KEY: &str = "raised:gui/sprites/hud/hotbar_selection";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hud_layout::{Blend, GuiDraw};
+    use crate::hud_layout::Blend;
 
     fn sprite(sprite: &'static str, x: i32, y: i32, w: i32, h: i32) -> GuiDraw {
         GuiDraw::Sprite {
@@ -585,7 +591,10 @@ mod tests {
         assert_eq!(config.shift(HOTBAR), [0, -2]);
         assert_eq!(config.shift(ACTION_BAR), [0, -2]);
         assert_eq!(config.shift(CHAT), [0, 0]);
-        assert_eq!(config.settings.selection_indicator, SelectionIndicator::Auto);
+        assert_eq!(
+            config.settings.selection_indicator,
+            SelectionIndicator::Auto
+        );
     }
 
     #[test]
@@ -638,10 +647,23 @@ mod tests {
         // Adding one that is there leaves it as the player set it.
         config.set_position("Default", BOSSBAR, Position::Left);
         config.add_layer("Default", BOSSBAR);
-        assert_eq!(config.groups["Default"].layers[BOSSBAR].position, Position::Left);
-        assert!(!config.available_layers("Default").iter().any(|l| l.id == BOSSBAR));
+        assert_eq!(
+            config.groups["Default"].layers[BOSSBAR].position,
+            Position::Left
+        );
+        assert!(
+            !config
+                .available_layers("Default")
+                .iter()
+                .any(|l| l.id == BOSSBAR)
+        );
         config.remove_layer("Default", BOSSBAR);
-        assert!(config.available_layers("Default").iter().any(|l| l.id == BOSSBAR));
+        assert!(
+            config
+                .available_layers("Default")
+                .iter()
+                .any(|l| l.id == BOSSBAR)
+        );
     }
 
     #[test]
@@ -752,7 +774,10 @@ mod tests {
         }
         assert_eq!(layer_of("minecraft:boss_overlay"), Some(BOSSBAR));
         assert_eq!(layer_of("minecraft:overlay_message"), Some(ACTION_BAR));
-        assert_eq!(layer_of("minecraft:subtitle_overlay"), Some(CLOSED_CAPTIONS));
+        assert_eq!(
+            layer_of("minecraft:subtitle_overlay"),
+            Some(CLOSED_CAPTIONS)
+        );
         assert_eq!(layer_of("minecraft:crosshair"), None);
         assert_eq!(layer_of("minecraft:sleep_overlay"), None);
         for layer in LAYERS {
@@ -778,7 +803,13 @@ mod tests {
             mend_selection(&mut draws, how, false);
             assert_eq!(draws.len(), 3, "{how:?}");
             let GuiDraw::Sprite {
-                sprite, x, y, w, h, region, ..
+                sprite,
+                x,
+                y,
+                w,
+                h,
+                region,
+                ..
             } = &draws[2]
             else {
                 panic!("a sprite");
@@ -794,7 +825,15 @@ mod tests {
             let mut draws = hotbar();
             mend_selection(&mut draws, how, true);
             assert_eq!(draws.len(), 2, "{how:?}");
-            let GuiDraw::Blit { texture, x, y, w, h, .. } = &draws[1] else {
+            let GuiDraw::Blit {
+                texture,
+                x,
+                y,
+                w,
+                h,
+                ..
+            } = &draws[1]
+            else {
                 panic!("a blit");
             };
             assert_eq!(

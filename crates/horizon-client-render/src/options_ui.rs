@@ -12270,7 +12270,11 @@ mod tests {
         Opt::RaisedY(1).set_slider(&mut s, 1.0);
         let offset = s.raised.offset_at(1).unwrap();
         assert_eq!((offset.x, offset.y), (128, 256));
-        assert_eq!(s.raised.offset_at(0).unwrap().y, 2, "the other is as it was");
+        assert_eq!(
+            s.raised.offset_at(0).unwrap().y,
+            2,
+            "the other is as it was"
+        );
         assert!(Opt::RaisedX(1).label(&s).plain().contains("128 px"));
         assert_eq!(Opt::RaisedY(1).slider_position(&s), Some(1.0));
         assert_eq!(s.raised.shift(CHAT), [128, -256]);
@@ -12280,9 +12284,15 @@ mod tests {
         assert_eq!(ui.raised_shown(&s), 0);
         assert_eq!(s.raised.shift(CHAT), [0, 0]);
         // The selection indicator goes round its four.
-        assert_eq!(s.raised.settings.selection_indicator, SelectionIndicator::Auto);
+        assert_eq!(
+            s.raised.settings.selection_indicator,
+            SelectionIndicator::Auto
+        );
         Opt::RaisedIndicator.cycle(&mut s, false, [0, 0]);
-        assert_eq!(s.raised.settings.selection_indicator, SelectionIndicator::None);
+        assert_eq!(
+            s.raised.settings.selection_indicator,
+            SelectionIndicator::None
+        );
         assert_eq!(
             Opt::RaisedIndicator.label(&s).plain(),
             "Selection indicator: None"
