@@ -1420,15 +1420,21 @@ impl Game<'_> {
     /// The pointer where the chat lays its parts out: over the on-screen keyboard the chat is
     /// drawn higher (`lift_over_keyboard`), so the point under a finger is that much lower in it.
     fn chat_pointer(&self) -> (f32, f32) {
+        self.chat_pointer_in(horizon_client::raised::CHAT)
+    }
+    /// [`Self::chat_pointer`] for a layer of Raised (`CHAT`: the lines, `CHAT_INPUT`: the text
+    /// field and its suggestions): where the layer was before Raised moved it.
+    fn chat_pointer_in(&self, layer: &str) -> (f32, f32) {
         let scale = self.renderer.as_ref().map_or(1.0, |r| {
             self.interface_batch([r.config.width, r.config.height])
                 .scale
         });
-        (self.cursor.0, self.cursor.1 + self.chat_lift(scale))
+        let [x, y] = self.raised_unshifted(layer, [self.cursor.0, self.cursor.1]);
+        (x, y + self.chat_lift(scale))
     }
     /// `finger`: the scroll is a finger's drag, whose steps are parts of a wheel notch.
     pub(super) fn chat_scroll(&mut self, amount: f32, finger: bool) {
-        let cursor = self.chat_pointer();
+        let cursor = self.chat_pointer_in(horizon_client::raised::CHAT_INPUT);
         let mouse = (cursor.0.floor() as i32, cursor.1.floor() as i32);
         if let Some(screen) = self.ui.chat_screen.as_mut()
             && screen.scroll(mouse, amount as f64)
@@ -1475,8 +1481,9 @@ impl Game<'_> {
                 return;
             }
         }
+        let input = self.chat_pointer_in(horizon_client::raised::CHAT_INPUT);
         if let Some(screen) = self.ui.chat_screen.as_mut() {
-            if screen.click(&m, &c, cursor.0 as f64, cursor.1 as f64) {
+            if screen.click(&m, &c, input.0 as f64, input.1 as f64) {
                 self.notify_chat_suggestion_completion();
                 return;
             }
@@ -1803,13 +1810,22 @@ impl Game<'_> {
         // Where the chat lays out what the pointer is over (`chat_pointer`).
         let pointer = (self.cursor.0, self.cursor.1 + self.chat_lift(batch.scale));
         let mouse = (pointer.0.floor() as i32, pointer.1.floor() as i32);
+        // Raised moves the chat's lines and its text field apart: each reads the pointer where
+        // it was before it was moved.
+        let input_shift = self.raised_shift(horizon_client::raised::CHAT_INPUT);
+        let input_mouse = (
+            (pointer.0 - input_shift[0] as f32).floor() as i32,
+            (pointer.1 - input_shift[1] as f32).floor() as i32,
+        );
         let blink = self
             .ui
             .chat_opened
             .map_or(0, |t| t.elapsed().as_millis() as u64);
         screen.resize(&m, &c, batch.width as i32, batch.height as i32);
-        let draws = screen.draw(&m, mouse, blink, background);
+        let mark = super::raised_hud::HudShift::begin(batch);
+        let draws = screen.draw(&m, input_mouse, blink, background);
         let tooltip = horizon_client::screen_draw::paint(batch, &self.gui.atlas, &draws);
+        mark.finish(batch, input_shift);
         self.ui.chat_screen = Some(screen);
         if in_bed {
             let (w, h) = (batch.width, batch.height);
@@ -1820,17 +1836,25 @@ impl Game<'_> {
             let _ = horizon_client::screen_draw::paint(batch, &self.gui.atlas, &button);
         }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
+        let mark = super::raised_hud::HudShift::begin(batch);
         horizon_client::screen_draw::paint_tooltip(batch, &self.gui.atlas, &draws, tooltip);
+        mark.finish(batch, input_shift);
         // The hovered message part's tooltip (`renderComponentHoverEffect`),
         // or the text of the message tag under the cursor.
         let height = batch.height as i32;
-        let (cx, cy) = (f64::from(pointer.0), f64::from(pointer.1));
+        let chat_shift = self.raised_shift(horizon_client::raised::CHAT);
+        let (cx, cy) = (
+            f64::from(pointer.0 - chat_shift[0] as f32),
+            f64::from(pointer.1 - chat_shift[1] as f32),
+        );
         // handleTagIcon: the chat-modified icons over the cursor or its message.
         let (tag_tooltip, tag_icons) =
             self.ui
                 .chat
                 .focused_tags(&self.gui.atlas.font, height, cx, cy);
+        let mark = super::raised_hud::HudShift::begin(batch);
         horizon_client::hud_layout::paint(batch, &self.gui.atlas, &tag_icons);
+        mark.finish(batch, chat_shift);
         let style = self
             .ui
             .chat

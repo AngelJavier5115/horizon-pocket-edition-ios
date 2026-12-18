@@ -366,14 +366,7 @@ impl Game<'_> {
             } else {
                 0.0
             };
-            let zone = above_home_bar(zone, strip, batch.height);
-            // Horizon PE: "Raise hotbar": the player's own lift of the hotbar, the HUD on it and
-            // the touches on it (the draw and the touch both come here).
-            horizon_client::android_controls::pocket::raise_hud(
-                zone,
-                self.mobile.controls.settings.hotbar_raise,
-                batch.height,
-            )
+            above_home_bar(zone, strip, batch.height)
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
@@ -461,13 +454,17 @@ impl Game<'_> {
                 .map(|b| (hud_layout::width(font, &b.name.resolve_legacy()) + 1) / 2)
                 .fold(hud_overlays::BOSS_BAR_WIDTH / 2, i32::max);
             let bottom = hud_overlays::boss_bars_bottom(hi, bars.len());
+            // Horizon PE: where Raised has put the boss bars.
+            let [dx, dy] = self
+                .raised_shift(horizon_client::raised::BOSSBAR)
+                .map(|v| v as f32);
             room.add(
                 Keep::BossBars,
                 [
-                    (wi / 2 - half) as f32,
-                    0.0,
+                    (wi / 2 - half) as f32 + dx,
+                    dy.max(0.0),
                     (2 * half) as f32,
-                    bottom as f32,
+                    (bottom as f32 + dy).max(0.0),
                 ],
             );
         }
@@ -480,10 +477,13 @@ impl Game<'_> {
     pub(super) fn keep_status_rows(&mut self, draws: &[hud_layout::GuiDraw], w: i32, h: i32) {
         if let Some(top) = hud_layout::draws_top(draws).filter(|top| *top < h) {
             let half = hud_overlays::HOTBAR_HALF_WIDTH;
+            // Horizon PE: the rows stand where Raised has put the hotbar's layer.
+            let [dx, dy] = self.raised_shift(horizon_client::raised::HOTBAR);
+            let top = (top + dy).max(0);
             self.ui.room.add(
                 Keep::StatusRows,
                 [
-                    (w / 2 - half) as f32,
+                    (w / 2 - half + dx) as f32,
                     top as f32,
                     (2 * half) as f32,
                     (h - top) as f32,
@@ -504,10 +504,17 @@ impl Game<'_> {
     /// They go on timing out meanwhile, as under F1.
     pub(super) fn draw_every_toast(&mut self, batch: &mut HudBatch, hidden: bool) {
         let hidden = hidden || self.overlay_holds_view();
-        self.draw_toasts(batch, hidden);
-        self.draw_tutorial_toasts(batch, hidden);
-        self.draw_pack_toasts(batch, hidden);
-        self.draw_music_toast(batch, hidden);
+        self.draw_toast_stack(batch, hidden);
+    }
+
+    /// The toasts, all kinds, where Raised puts them (its "toasts" layer).
+    pub(in crate::game) fn draw_toast_stack(&mut self, batch: &mut HudBatch, hidden: bool) {
+        self.raised_layer(horizon_client::raised::TOASTS, batch, |g, batch| {
+            g.draw_toasts(batch, hidden);
+            g.draw_tutorial_toasts(batch, hidden);
+            g.draw_pack_toasts(batch, hidden);
+            g.draw_music_toast(batch, hidden);
+        });
     }
 
     /// The hands drawn in first person this frame: none while an overlay holds the view, as the

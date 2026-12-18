@@ -148,6 +148,8 @@ impl CustomButton {
 pub struct Settings {
     pub touch: crate::android_controls::Settings,
     pub keypad: crate::keypad::Settings,
+    /// Raised (`raised.json`, the mod's own file): where the HUD's layers stand.
+    pub raised: crate::raised::Config,
     /// Degrees, 30..=110 (options.txt stores (fov - 70) / 40).
     pub fov: f32,
     /// Chunks, 2..=32.
@@ -273,6 +275,7 @@ impl Default for Settings {
         Self {
             touch: crate::android_controls::Settings::load(),
             keypad: Default::default(),
+            raised: Default::default(),
             fov: 70.0,
             render_distance: 12,
             simulation_distance: 12,
@@ -440,6 +443,7 @@ impl Settings {
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
             .unwrap_or_default();
         let keypad = crate::keypad::Settings::load(&path.with_file_name("horizon-keypad.json"));
+        let raised = crate::raised::Config::load(&path.with_file_name(crate::raised::FILE));
         let mut settings = match fs::read(path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
@@ -448,6 +452,7 @@ impl Settings {
                     horizon,
                     controller,
                     keypad,
+                    raised,
                     extras,
                     mods,
                     ..Self::parse(&text)
@@ -457,6 +462,7 @@ impl Settings {
                 horizon,
                 controller,
                 keypad,
+                raised,
                 extras,
                 mods,
                 ..Self::default()
@@ -531,6 +537,7 @@ impl Settings {
         Self {
             touch: crate::android_controls::Settings::load(),
             keypad: Default::default(),
+            raised: Default::default(),
             fov: f.int("fov") as f32,
             render_distance: f.int("renderDistance"),
             simulation_distance: f.int("simulationDistance"),
@@ -752,6 +759,7 @@ impl Settings {
             horizon: self.horizon.clone(),
             controller: self.controller.clone(),
             keypad: self.keypad.clone(),
+            raised: self.raised.clone(),
             extras: self.extras.clone(),
             mods: self.mods.clone(),
             video_modes: self.video_modes.clone(),
@@ -774,6 +782,7 @@ impl Settings {
             self.horizon.save(dir);
             self.controller.save(dir);
             let _ = self.keypad.save(&dir.join("horizon-keypad.json"));
+            let _ = self.raised.save(&dir.join(crate::raised::FILE));
             let mut extras = self.extras.clone();
             extras.emote_key = self.keys.get("key.emote").to_owned();
             extras.save(dir);
@@ -868,8 +877,11 @@ pub enum Opt {
     TouchHotbarSize,
     /// Horizon PE: `touch.hotbar_magnifier`.
     TouchHotbarMagnifier,
-    /// Horizon PE: `touch.hotbar_raise`.
-    TouchHotbarRaise,
+    /// Horizon PE: Raised (`raised.rs`): the x and the y offset of the group listed `.0`th, and
+    /// how the hotbar's selection indicator is mended.
+    RaisedX(usize),
+    RaisedY(usize),
+    RaisedIndicator,
     /// Horizon PE: `touch.sound_on_silent`.
     TouchSoundOnSilent,
     /// Horizon PE: `touch.place_one_way`.

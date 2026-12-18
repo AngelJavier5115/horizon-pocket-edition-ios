@@ -471,7 +471,11 @@ impl Game<'_> {
         let b = HudBatch::new([w, h], self.settings.gui_scale_inputs());
         let [left, top, right, bottom] = self.hud_safe_insets(&b);
         let (wide, high) = (b.width - left - right, b.height - top - bottom);
-        let area = [left, top, wide, high].map(|v| v * b.scale);
+        // Raised moves the hotbar: it stands where it has been moved to.
+        let [shift_x, shift_y] = self
+            .raised_shift(horizon_client::raised::HOTBAR)
+            .map(|v| v as f32);
+        let area = [left + shift_x, top + shift_y, wide, high].map(|v| v * b.scale);
         // An iPhone's screen has 163 points to the inch, an iPad's 132 (the mini's 163 is near
         // enough): the sides of an iPad are nearer each other than a phone's.
         #[cfg(target_os = "ios")]
@@ -965,12 +969,15 @@ impl Game<'_> {
         let started = t.phase == TouchPhase::Started;
         let ended = matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled);
         let zoom = self.mobile.controls.hotbar_fit.zoom;
+        // Raised may have moved the hotbar: the finger is read where the hotbar was before.
+        let in_hotbar =
+            self.raised_unshifted(horizon_client::raised::HOTBAR, [p[0] - left, p[1] - top]);
         let slot_at = |sliding: bool| {
             horizon_client::android_controls::pocket::hotbar_slot_at(
                 b.width - left - right,
                 b.height - top - bottom,
                 zoom,
-                [p[0] - left, p[1] - top],
+                in_hotbar,
                 sliding,
             )
         };

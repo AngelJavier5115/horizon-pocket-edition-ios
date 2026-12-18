@@ -121,11 +121,14 @@ steady 5 to 12 times a second instead of waiting for the bar (Casual is 5 to 7, 
 the bar. 10 to 12 a second is risky: a server can treat it as an auto-clicker and ban you.
 
 **Your own music keeps playing:** start it in another app, then open the game. The
-game's sliders in Options > Music & Sounds set how loud the game is beside it. **Sound on
-silent** (Options > Controls > Touch) plays the game with the iPhone's silent switch on.
+game's sliders in Options > Music & Sounds set how loud the game is beside it. **Play sound on
+silent** (top of Options > Music & Sounds) plays the game with the iPhone's silent switch on.
 
-**Raise hotbar** (Options > Controls > Touch) lifts the hotbar and the HUD on it up the screen.
-In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
+**Raised** (Options > Controls > Touch > Raised) is the [Raised](https://github.com/yurisuika/Raised)
+mod's way of moving the HUD: groups of layers (hotbar, chat, action bar, boss bars, effects, ...),
+each with a position and an X and Y offset, and the selection indicator setting. It keeps its file,
+`raised.json`, in the mod's format. It works on phones, and the hotbar stays tappable where it is
+moved to. In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
 it, size it, fade it, and choose whether it shows in play or on screens.
 
 A controller, keyboard or mouse works as soon as you use it; the touch controls step aside.
@@ -248,7 +251,7 @@ Voice chat and your microphone are both off until you turn them on.
 | --- | --- |
 | The `.ipa` is "corrupt" | Download it again in Safari. If its name ends in `.zip`, rename it to `.ipa`; don't unzip it |
 | The app stops opening after a week | Refresh it in your sideloading app. A free Apple ID lasts 7 days |
-| There is no sound | The iPhone's silent switch (or its Action button's Silent Mode) mutes the game: that is how your own music can play beside it. Turn silent mode off, or turn on **Options > Controls > Touch > Sound on silent** to hear the game with it on |
+| There is no sound | The iPhone's silent switch (or its Action button's Silent Mode) mutes the game: that is how your own music can play beside it. Turn silent mode off, or turn on **Options > Music & Sounds > Play sound on silent** to hear the game with it on |
 | Low frame rate, or the device gets hot | Lower the render distance and turn the shader pack off |
 | The touch buttons are a mess | Control Hub > Controls > presets > **Default** |
 | A build of mods failed | One mod did not fit this version. Turn it off and build again |

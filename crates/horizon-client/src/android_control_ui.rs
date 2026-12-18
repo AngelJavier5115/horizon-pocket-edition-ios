@@ -7386,11 +7386,18 @@ pub fn touch_hud_editor(
                         } else if let Some(c) = ed.selected {
                             let slot = tc.settings.slot(c);
                             let pl = &mut tc.settings.layouts[mode_idx][slot];
+                            let before = pl.center;
                             let [_, _, rw, rh] = pl.rect(aspect);
                             pl.center = [
                                 center[0].clamp(rw * 0.5, (1.0 - rw * 0.5).max(rw * 0.5)),
                                 center[1].clamp(rh * 0.5, (1.0 - rh * 0.5).max(rh * 0.5)),
                             ];
+                            // Horizon PE: the button in the D-pad's middle goes with the D-pad.
+                            if c == Control::Move
+                                && tc.settings.mode == crate::android_controls::Mode::Dpad
+                            {
+                                tc.settings.follow_dpad(before);
+                            }
                         }
                         if ended {
                             ed.active_drag = None;

@@ -836,6 +836,14 @@ impl TouchControls {
         {
             p.center[0] = x;
         }
+        // Horizon PE: the D-pad's middle button stands in the middle of the D-pad as it is shown.
+        // Each control is fitted to the screen and moved out of the camera cutout's strip on its
+        // own, so a D-pad that reached into the strip (every iPhone's landscape sides) moved over
+        // and the button in its middle did not: it stood off the middle, over an arrow. One the
+        // player placed somewhere else stays where they put it.
+        if c != Control::Move && self.settings.in_dpad_middle(c) {
+            p.center = self.placement(Control::Move).center;
+        }
         if factory_swap {
             // Keep the factory Swap beside Inventory in physical button units,
             // including portrait displays and the left-handed layout.
@@ -1017,20 +1025,17 @@ impl TouchControls {
         let aspect = self.aspect();
         let factory = self.inventory_is_factory() && self.visible(Control::Inventory);
         let swap = factory && self.visible(Control::Offhand);
+        // What the hotbar keeps clear of is what is there in every control scheme, not only the
+        // one in use: the hotbar is then as big in the D-pad scheme as in the joystick ones (the
+        // Sneak button stands in the D-pad's middle in one and beside the hotbar in the others,
+        // and a hotbar that grew in one scheme alone made "Hotbar size" mean two things).
         let mut obstacles = Vec::new();
-        for c in Control::ALL {
-            let beside = c == Control::Inventory || (c == Control::Offhand && swap);
-            // A joystick that appears under the thumb has no place of its own to keep clear.
-            let roaming = c == Control::Move && self.dynamic_joystick();
-            if self.visible(c) && !(factory && beside) && !roaming {
-                obstacles.push(self.placement(c).rect(aspect));
-            }
+        let in_use = self.settings.mode;
+        for mode in [Mode::Crosshair, Mode::Tap, Mode::Dpad] {
+            self.settings.mode = mode;
+            self.hotbar_obstacles(&mut obstacles);
         }
-        for index in 0..self.settings.custom_buttons.len() {
-            if self.custom_visible_for_state(index, false) {
-                obstacles.push(self.custom_placement(index).rect(aspect));
-            }
-        }
+        self.settings.mode = in_use;
         let own = self.placement(Control::Inventory).rect(aspect);
         let mut block = own;
         if swap {
@@ -1050,6 +1055,26 @@ impl TouchControls {
             inventory_own: own[2] / block[2].max(f32::EPSILON),
             left_handed: self.settings.left_handed,
         });
+    }
+    /// Horizon PE: the rectangles (x, y, width, height as fractions of the surface) of the buttons
+    /// shown in the control scheme in use that the hotbar keeps clear of.
+    fn hotbar_obstacles(&self, obstacles: &mut Vec<[f32; 4]>) {
+        let aspect = self.aspect();
+        let factory = self.inventory_is_factory() && self.visible(Control::Inventory);
+        let swap = factory && self.visible(Control::Offhand);
+        for c in Control::ALL {
+            let beside = c == Control::Inventory || (c == Control::Offhand && swap);
+            // A joystick that appears under the thumb has no place of its own to keep clear.
+            let roaming = c == Control::Move && self.dynamic_joystick();
+            if self.visible(c) && !(factory && beside) && !roaming {
+                obstacles.push(self.placement(c).rect(aspect));
+            }
+        }
+        for index in 0..self.settings.custom_buttons.len() {
+            if self.custom_visible_for_state(index, false) {
+                obstacles.push(self.custom_placement(index).rect(aspect));
+            }
+        }
     }
     /// Horizon PE: a finger landing at `point` on the hotbar's strip is the hotbar's: no button
     /// is there, or only the room a joystick may appear in (the hotbar is not that room).
@@ -4104,6 +4129,35 @@ mod tests {
             assert_eq!(t.hotbar_fit, pocket::HotbarFit::default());
         }
     }
+    /// Horizon PE: "Hotbar size" means the same in the D-pad scheme as in the joystick ones: the
+    /// hotbar grows as much in each (it kept clear of the buttons of the scheme in use alone, and
+    /// on a big phone the D-pad scheme allowed a bigger one: its Sneak button is not beside it).
+    #[test]
+    fn the_hotbar_is_as_big_in_every_control_scheme() {
+        for (surface, gui, points) in [
+            ([1334.0_f32, 750.0], 3.0, 2.0),
+            ([2556.0, 1179.0], 4.0, 3.0),
+            ([2796.0, 1290.0], 5.0, 3.0),
+        ] {
+            let per_mm = 163.0 / 25.4 * points;
+            for mm in [3.0, 5.0, 6.6, 8.0, 9.0, 10.0] {
+                let mut fits = Vec::new();
+                for mode in [Mode::Crosshair, Mode::Tap, Mode::Dpad] {
+                    let mut t = TouchControls::default();
+                    t.viewport(surface[0] as u32, surface[1] as u32);
+                    t.settings.mode = mode;
+                    t.settings.hotbar_mm = mm;
+                    t.fit_big_hotbar(surface, [0.0, 0.0, surface[0], surface[1]], gui, per_mm);
+                    assert_eq!(t.settings.mode, mode, "the scheme in use is left as it was");
+                    fits.push((t.hotbar_fit.zoom, t.hotbar_fit.slot_mm));
+                }
+                assert!(
+                    fits.windows(2).all(|pair| pair[0] == pair[1]),
+                    "{surface:?} at {mm} mm: {fits:?}"
+                );
+            }
+        }
+    }
     #[test]
     fn flight_clears_ground_latch_and_descends_only_until_release() {
         let mut t = TouchControls::default();
@@ -4155,6 +4209,73 @@ mod tests {
         t.settings.left_handed = true;
         t.update(2, [0.87, 0.66], true, false);
         assert_eq!(t.state().left, [0.0, 1.0]);
+    }
+    /// Horizon PE: the button in the D-pad's middle stays in its middle when the D-pad is moved
+    /// out of the camera cutout's strip (both sides of an iPhone held sideways): each control was
+    /// moved out of it on its own, so the D-pad moved over and its middle button did not, and
+    /// stood off the middle, over an arrow. The same with the two swapped and left-handed.
+    #[test]
+    fn the_dpads_middle_button_stays_in_the_dpads_middle() {
+        for (w, h) in [(2532, 1170), (2556, 1179), (2796, 1290), (2360, 1640)] {
+            for (left_handed, swap) in [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let mut t = TouchControls::default();
+                t.viewport(w, h);
+                t.settings.mode = Mode::Dpad;
+                t.settings.left_handed = left_handed;
+                t.settings.swap_jump_sneak = swap;
+                t.safe_insets(w, h, [177, 0, 177, 63]);
+                let dpad = t.placement(Control::Move).center;
+                let middle = if swap { Control::Jump } else { Control::Sneak };
+                let at = format!("{w}x{h}, left {left_handed}, swap {swap}");
+                assert_eq!(t.placement(middle).center, dpad, "{at}");
+                // The strip did move the D-pad, so this is the case that went wrong.
+                let saved = t.settings.placement(Control::Move).center;
+                assert!((dpad[0] - saved[0]).abs() > 0.005, "{at}: {dpad:?}");
+                // The other of the two is the round button at the other side, not in the middle.
+                let other = if swap { Control::Sneak } else { Control::Jump };
+                assert_ne!(t.placement(other).center, dpad, "{at}");
+            }
+        }
+        // A middle button the player placed elsewhere stays where they put it.
+        let mut t = TouchControls::default();
+        t.viewport(2532, 1170);
+        t.settings.mode = Mode::Dpad;
+        t.settings.layouts[Mode::Dpad.index()][Control::Sneak as usize].center = [0.30, 0.50];
+        assert_ne!(
+            t.placement(Control::Sneak).center,
+            t.placement(Control::Move).center
+        );
+        assert!((t.placement(Control::Sneak).center[0] - 0.30).abs() < 1e-5);
+        // And none of this touches the joystick schemes.
+        for mode in [Mode::Crosshair, Mode::Tap] {
+            t.settings.mode = mode;
+            assert!(!t.settings.in_dpad_middle(Control::Sneak));
+        }
+    }
+    /// Horizon PE: dragging the D-pad in the editor takes the button in its middle along, while
+    /// that button is still in the middle; one placed elsewhere is left.
+    #[test]
+    fn the_dpads_middle_button_goes_with_the_dpad_in_the_editor() {
+        let mut s = Settings::default();
+        let row = Mode::Dpad.index();
+        let (dpad, middle) = (Control::Move as usize, Control::Sneak as usize);
+        let before = s.layouts[row][dpad].center;
+        assert_eq!(before, s.layouts[row][middle].center, "factory");
+        s.layouts[row][dpad].center = [0.20, 0.60];
+        s.follow_dpad(before);
+        assert_eq!(s.layouts[row][middle].center, [0.20, 0.60]);
+        // Moved off the middle by the player: it stays, and so does the D-pad's drag.
+        s.layouts[row][middle].center = [0.50, 0.50];
+        let before = s.layouts[row][dpad].center;
+        s.layouts[row][dpad].center = [0.10, 0.70];
+        s.follow_dpad(before);
+        assert_eq!(s.layouts[row][middle].center, [0.50, 0.50]);
+        // The joystick schemes' rows are not touched.
+        assert_eq!(
+            s.layouts[Mode::Crosshair.index()][Control::Sneak as usize].center,
+            [0.81, 0.86]
+        );
     }
     #[test]
     fn editing_owns_input_and_cancel_restores_layouts() {

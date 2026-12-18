@@ -155,11 +155,13 @@ const NOTES: &[Notes] = &[
         // Nothing here a player must learn to play: no Controls part.
         controls: &[],
         new: &[
-            "Raise hotbar lifts the hotbar and what is on it: Options > Controls > Touch.",
+            "Raised moves the HUD up, as the mod does: Options > Controls > Touch.",
             "The H and ... buttons are one item in the controls editor: move, size, fade.",
-            "Sound on silent plays the game with the silent switch on (Touch page).",
+            "Sound on silent plays the game with the silent switch on (Music & Sounds).",
         ],
         fixed: &[
+            "The D-pad's middle button stays in the middle of the D-pad.",
+            "The hotbar can be as big with the D-pad as with the joystick.",
             "On a friend's world, your items come back after the host signs in or out.",
             "Attack no longer stays on after a finger lifts as a screen opens.",
             "A resource pack that lists a Java mod as required now installs without it.",

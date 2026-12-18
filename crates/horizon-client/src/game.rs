@@ -5038,10 +5038,7 @@ impl Game<'_> {
                 self.draw_debug_options(&mut batch);
             }
             self.draw_screen_with_post_hook(&mut batch);
-            self.draw_toasts(&mut batch, false);
-            self.draw_tutorial_toasts(&mut batch, false);
-            self.draw_pack_toasts(&mut batch, false);
-            self.draw_music_toast(&mut batch, false);
+            self.draw_toast_stack(&mut batch, false);
             menus.finish(&mut batch);
             return batch;
         }
@@ -5072,10 +5069,7 @@ impl Game<'_> {
             // over them here (a pack browser over Create New World, say), and the
             // toasts still come after, as over any screen.
             self.draw_title_screen_with_post_hook(&mut batch);
-            self.draw_toasts(&mut batch, false);
-            self.draw_tutorial_toasts(&mut batch, false);
-            self.draw_pack_toasts(&mut batch, false);
-            self.draw_music_toast(&mut batch, false);
+            self.draw_toast_stack(&mut batch, false);
             menus.finish(&mut batch);
             return batch;
         }
@@ -5161,12 +5155,14 @@ impl Game<'_> {
                         offhand_pop: (f32::from(g.hotbar_pop[9]) - partial).max(0.0),
                         attack: (indicator == 2).then_some(strength),
                     };
-                    let draws = hud_layout::hotbar_with_attack_side(
+                    let mut draws = hud_layout::hotbar_with_attack_side(
                         wi,
                         hi,
                         &inputs,
                         MOBILE_PLATFORM.then_some(g.settings.touch.attack_indicator_left),
                     );
+                    // Horizon PE: Raised's selection indicator.
+                    g.raised_mend_hotbar(&mut draws);
                     hud_layout::paint(batch, &g.gui.atlas, &draws);
                     for d in &draws {
                         if let hud_layout::GuiDraw::Item { slot, x, y, .. } = *d {

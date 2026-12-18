@@ -569,12 +569,9 @@ pub struct Settings {
     /// it, bigger, with its item (`draw_hotbar_pick`): "Hotbar magnifier" on the Touch page and
     /// "Hotbar Magnifier" in the Control Hub. Off: nothing is drawn above the hotbar for it.
     pub hotbar_magnifier: bool,
-    /// Horizon PE: how far the hotbar, and the HUD that stands on it, is raised from the bottom
-    /// of the screen, as a fraction of the screen's height (`pocket::raise_hud`): "Raise hotbar"
-    /// on the Touch page. 0: where the home bar leaves it.
-    pub hotbar_raise: f32,
     /// Horizon PE: the game's sound plays with the iPhone's silent switch on, beside other apps'
-    /// ("Sound on silent" on the Touch page). Off: the switch silences the game, as it always did.
+    /// ("Play sound on silent", at the top of Options > Music & Sounds). Off: the switch silences
+    /// the game, as it always did.
     pub sound_on_silent: bool,
     /// Horizon PE: a held Use button with a block in hand places only on the side its first
     /// block went on (`pocket::PlaceHold`). Off: on whatever side the crosshair is on.
@@ -809,7 +806,6 @@ impl Default for Settings {
             big_hotbar: true,
             hotbar_mm: super::pocket::SLOT_MM,
             hotbar_magnifier: true,
-            hotbar_raise: 0.0,
             sound_on_silent: false,
             place_one_way: true,
             hitbox_scale: 1.0,
@@ -1070,11 +1066,6 @@ impl Settings {
             self.hotbar_mm.clamp(least, most)
         } else {
             super::pocket::SLOT_MM
-        };
-        self.hotbar_raise = if self.hotbar_raise.is_finite() {
-            self.hotbar_raise.clamp(0.0, super::pocket::RAISE_MOST)
-        } else {
-            0.0
         };
         self.hitbox_scale = super::wide_hits::clean(self.hitbox_scale);
         self.hold_attack_rate = super::pocket::hold_rate(self.hold_attack_rate);
@@ -2304,6 +2295,25 @@ impl Settings {
             p.center[0] = 1.0 - p.center[0];
         }
         p
+    }
+    /// Horizon PE: `c` is the button in the middle of the D-pad (Sneak, or Jump when the two are
+    /// swapped), and it is still in the middle: the player has not placed it anywhere else.
+    pub fn in_dpad_middle(&self, c: Control) -> bool {
+        let row = &self.layouts[Mode::Dpad.index()];
+        self.mode == Mode::Dpad
+            && matches!(c, Control::Jump | Control::Sneak)
+            && self.slot(c) == Control::Sneak as usize
+            && row[Control::Sneak as usize].center == row[Control::Move as usize].center
+    }
+    /// Horizon PE: the D-pad has been moved from `before` (its saved place, as `placement` has it
+    /// unmirrored): the button in its middle goes with it, if it stood there.
+    pub fn follow_dpad(&mut self, before: [f32; 2]) {
+        let row = &mut self.layouts[Mode::Dpad.index()];
+        let dpad = row[Control::Move as usize].center;
+        let middle = &mut row[Control::Sneak as usize];
+        if middle.center == before {
+            middle.center = dpad;
+        }
     }
 }
 pub fn contains([x, y, w, h]: [f32; 4], p: [f32; 2]) -> bool {

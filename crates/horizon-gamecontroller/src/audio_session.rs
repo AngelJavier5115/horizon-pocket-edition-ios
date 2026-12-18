@@ -26,8 +26,9 @@ pub fn play_beside_others() -> bool {
 }
 
 /// Horizon PE: with `on`, the game's sound plays with the ring switch on silent, still beside other
-/// apps' ("Sound on silent" on the Touch page); off, as [`play_beside_others`] has it, the switch
-/// silences the game. False where there is no session to set, or the system refused.
+/// apps' ("Play sound on silent", on Options > Music & Sounds); off, as [`play_beside_others`] has
+/// it, the switch silences the game. False where there is no session to set, or the system
+/// refused.
 pub fn play_with_silent_switch(on: bool) -> bool {
     #[cfg(target_os = "ios")]
     {

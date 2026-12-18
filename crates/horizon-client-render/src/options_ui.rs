@@ -277,8 +277,10 @@ impl Opt {
             Opt::TouchBigHotbar => "Bigger hotbar",
             Opt::TouchHotbarSize => "Hotbar size",
             Opt::TouchHotbarMagnifier => "Hotbar magnifier",
-            Opt::TouchHotbarRaise => "Raise hotbar",
-            Opt::TouchSoundOnSilent => "Sound on silent",
+            Opt::RaisedX(_) => "Offset X",
+            Opt::RaisedY(_) => "Offset Y",
+            Opt::RaisedIndicator => "Selection indicator",
+            Opt::TouchSoundOnSilent => "Play sound on silent",
             Opt::TouchPlaceOneWay => "Hold Use builds one way",
             Opt::TouchHitboxScale => "Hitbox size",
             // Short: with its "ON" or "OFF" it must fit a button of a pair (the first name,
@@ -468,10 +470,15 @@ impl Opt {
                 let [least, most] = crate::android_controls::pocket::SLOT_MM_RANGE;
                 unit(s.touch.hotbar_mm, least, most)
             }
-            Opt::TouchHotbarRaise => unit(
-                s.touch.hotbar_raise,
+            Opt::RaisedX(i) => unit(
+                s.raised.offset_at(i).map_or(0, |o| o.x) as f32,
                 0.0,
-                crate::android_controls::pocket::RAISE_MOST,
+                crate::raised::OFFSET_MOST as f32,
+            ),
+            Opt::RaisedY(i) => unit(
+                s.raised.offset_at(i).map_or(0, |o| o.y) as f32,
+                0.0,
+                crate::raised::OFFSET_MOST as f32,
             ),
             Opt::TouchHitboxScale => {
                 let [least, most] = crate::android_controls::wide_hits::SCALE_RANGE;
@@ -615,6 +622,8 @@ impl Opt {
             Opt::PadMoveDeadzone | Opt::PadLookDeadzone => Some(50),
             Opt::PadTriggerThreshold => Some(80),
             Opt::SprintWindow => Some(10),
+            // Whole pixels, as the offsets are.
+            Opt::RaisedX(_) | Opt::RaisedY(_) => Some(crate::raised::OFFSET_MOST as u32),
             _ => None,
         }
     }
@@ -730,11 +739,9 @@ impl Opt {
             Opt::TouchHoldAttack => Some(if s.touch.hold_attack { "ON" } else { "OFF" }.into()),
             Opt::TouchBigHotbar => Some(if s.touch.big_hotbar { "ON" } else { "OFF" }.into()),
             Opt::TouchHotbarSize => Some(format!("{:.1} mm slots", s.touch.hotbar_mm)),
-            Opt::TouchHotbarRaise => Some(if s.touch.hotbar_raise > 0.0 {
-                format!("{:.0}% up", s.touch.hotbar_raise * 100.0)
-            } else {
-                "OFF".into()
-            }),
+            Opt::RaisedX(i) => Some(format!("{} px", s.raised.offset_at(i).map_or(0, |o| o.x))),
+            Opt::RaisedY(i) => Some(format!("{} px", s.raised.offset_at(i).map_or(0, |o| o.y))),
+            Opt::RaisedIndicator => Some(s.raised.settings.selection_indicator.name().into()),
             Opt::TouchHotbarMagnifier => Some(
                 if s.touch.hotbar_magnifier {
                     "ON"
@@ -1268,10 +1275,13 @@ impl Opt {
                 // The size is the bigger hotbar's: asking for one turns it on.
                 s.touch.big_hotbar = true;
             }
-            Opt::TouchHotbarRaise => {
-                // A hair above nothing is nothing: the slider's left end is "OFF".
-                let raise = v * crate::android_controls::pocket::RAISE_MOST;
-                s.touch.hotbar_raise = if raise < 0.005 { 0.0 } else { raise };
+            Opt::RaisedX(i) => {
+                let x = (v * crate::raised::OFFSET_MOST as f32).round() as i32;
+                s.raised.set_offset_at(i, Some(x), None);
+            }
+            Opt::RaisedY(i) => {
+                let y = (v * crate::raised::OFFSET_MOST as f32).round() as i32;
+                s.raised.set_offset_at(i, None, Some(y));
             }
             Opt::TouchHitboxScale => {
                 // In steps of 5%, so the slider's low end is exactly the game's own hitboxes.
@@ -1439,6 +1449,10 @@ impl Opt {
             Opt::TouchHoldAttack => s.touch.hold_attack ^= true,
             Opt::TouchBigHotbar => s.touch.big_hotbar ^= true,
             Opt::TouchHotbarMagnifier => s.touch.hotbar_magnifier ^= true,
+            Opt::RaisedIndicator => {
+                let how = &mut s.raised.settings.selection_indicator;
+                *how = how.cycle(back);
+            }
             Opt::TouchSoundOnSilent => s.touch.sound_on_silent ^= true,
             Opt::TouchPlaceOneWay => s.touch.place_one_way ^= true,
             Opt::TouchHitboxServers => s.touch.hitbox_on_servers ^= true,
@@ -2184,6 +2198,8 @@ pub enum Page {
     /// The built-in music tracks, by situation: play one, turn any off
     /// (vanilla's `minecraft:audio/background_music` pools).
     Music,
+    /// Horizon PE: Raised (`raised.rs`), from the Touch page: where the HUD's layers stand.
+    Raised,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Act {
@@ -2292,6 +2308,23 @@ pub(crate) enum Act {
     DeleteGpuDriver(String),
     ImportGpuDriver,
     RestartGame,
+    /// A button of the Raised page.
+    Raised(RaisedAct),
+}
+/// What a button of the Raised page does (`OptionsUi::raised_act`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RaisedAct {
+    /// Show the group listed after the one shown, or the one before, round the list.
+    Group(bool),
+    AddGroup,
+    RemoveGroup,
+    /// A layer of the group shown: its position goes on to the next, or it is taken out.
+    Position(String),
+    RemoveLayer(String),
+    /// A layer the group does not hold yet goes in.
+    AddLayer(String),
+    /// Everything as the mod has it when it is first installed.
+    Reset,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum WKind {
@@ -2588,6 +2621,8 @@ pub struct OptionsUi {
     pub(crate) settings_search: ui::EditBox,
     /// What the custom button on its page sends.
     custom_send: ui::EditBox,
+    /// The group of Raised's page shows: its place in the list of groups (`raised_shown`).
+    raised_group: usize,
     /// The custom button on its page came from the touch editor's Add, and goes back there.
     back_to_editor: bool,
     /// The canvas of a custom button's image.
@@ -2803,6 +2838,7 @@ impl Default for OptionsUi {
             language_search: search,
             settings_search,
             custom_send,
+            raised_group: 0,
             back_to_editor: false,
             painter: Painter::default(),
             mod_browser: Default::default(),
@@ -4224,6 +4260,7 @@ impl OptionsUi {
             Page::SplitProfiles => "horizon.pages.split_profiles",
             Page::SplitSetup => "horizon.pages.split_setup",
             Page::Music => "horizon.pages.music",
+            Page::Raised => "Raised",
         }
     }
     fn scrollbar_x(&self, width: f32) -> f32 {
@@ -4824,7 +4861,21 @@ impl OptionsUi {
             Page::Sound => {
                 // SoundOptionsScreen, without Audio Device: Horizon opens the
                 // output device itself and cannot switch it.
-                let mut rows = vec![Row::Big(Opt::Volume(0))];
+                let mut rows = Vec::new();
+                // Horizon PE: on an iPhone or iPad, whether the ring switch silences the game:
+                // first on the page, under a heading of its own.
+                if cfg!(target_os = "ios") {
+                    rows.push(Row::Header("Silent Switch"));
+                    rows.push(Row::Big(Opt::TouchSoundOnSilent));
+                    rows.push(Row::Paragraph(
+                        "ON plays the game's sound even with the ring switch on silent. OFF lets \
+                         the switch silence it, as for most apps. Other apps' music keeps playing \
+                         beside the game either way."
+                            .into(),
+                    ));
+                    rows.push(Row::Header("Volume"));
+                }
+                rows.push(Row::Big(Opt::Volume(0)));
                 let others: Vec<Opt> = (1..SOUND_SOURCES.len()).map(Opt::Volume).collect();
                 rows.extend(pairs(&others));
                 rows.extend(pairs(&[Opt::ShowSubtitles, Opt::DirectionalAudio]));
@@ -4975,13 +5026,29 @@ impl OptionsUi {
                     Opt::TouchPlaceOneWay,
                     Opt::TouchBigHotbar,
                     Opt::TouchHotbarSize,
-                    Opt::TouchHotbarRaise,
                     Opt::TouchHotbarMagnifier,
                     Opt::TouchSensitivity,
                     Opt::TouchSensitivityHorizontal,
                     Opt::TouchSensitivityVertical,
-                    Opt::TouchSoundOnSilent,
                 ]));
+                // Horizon PE: Raised, the mod: where the HUD's layers stand (`raised.rs`).
+                rows.push(Row::Header("Move the HUD"));
+                rows.push(Row::Buttons(
+                    button(
+                        0.,
+                        0.,
+                        310.,
+                        Text::literal("Raised..."),
+                        Act::Push(Page::Raised),
+                    ),
+                    None,
+                ));
+                rows.push(Row::Body(
+                    "Raised moves the hotbar, chat and the rest of the HUD, by groups, as the \
+                     Raised mod does."
+                        .into(),
+                    false,
+                ));
                 // Horizon PE: "Hitbox size" (android_controls/wide_hits.rs), and what it risks.
                 rows.push(Row::Header("Wider Hitboxes"));
                 rows.extend(pairs(&[Opt::TouchHitboxScale, Opt::TouchHitboxServers]));
@@ -5293,11 +5360,146 @@ impl OptionsUi {
                 rows
             }
             Page::Added(i) => self.added_rows(i),
+            Page::Raised => self.raised_rows(s),
             _ => {
                 let _ = s;
                 Vec::new()
             }
         }
+    }
+    /// The place in the list of groups of the one Raised's page shows: the one it was left on,
+    /// or the last when groups were taken away since.
+    fn raised_shown(&self, s: &Settings) -> usize {
+        self.raised_group
+            .min(s.raised.groups.len().saturating_sub(1))
+    }
+    /// Raised's page (`raised.rs`, after the mod's own screens): the group shown with its two
+    /// offsets, its layers and the position of each, the layers it does not hold yet, the groups,
+    /// and the selection indicator.
+    fn raised_rows(&self, s: &Settings) -> Vec<Row> {
+        let raised = &s.raised;
+        let at = self.raised_shown(s);
+        let act = |label: &str, act: RaisedAct| {
+            button(0., 0., 150., Text::literal(label), Act::Raised(act))
+        };
+        let mut rows = vec![Row::Paragraph(
+            "A group moves its layers by its offsets, in pixels. A layer moves in from the edge \
+             or corner it is anchored to, its position: the hotbar at Bottom with a Y offset of \
+             2 stands 2 pixels higher. A layer in two groups moves by both."
+                .into(),
+        )];
+        match raised.name_at(at) {
+            Some(name) => {
+                let count = raised.groups.len();
+                rows.push(Row::Title(format!("{name} ({} of {count})", at + 1)));
+                if count > 1 {
+                    rows.push(Row::Buttons(
+                        act("Previous group", RaisedAct::Group(false)),
+                        Some(act("Next group", RaisedAct::Group(true))),
+                    ));
+                }
+                rows.push(Row::Pair(Opt::RaisedX(at), Some(Opt::RaisedY(at))));
+                rows.push(Row::Header("Layers in this group"));
+                let group = &raised.groups[&name];
+                if group.layers.is_empty() {
+                    rows.push(Row::Paragraph(
+                        "It holds no layers, so it moves nothing.".into(),
+                    ));
+                }
+                for (id, layer) in &group.layers {
+                    rows.push(Row::Title(crate::raised::layer_name(id)));
+                    rows.push(Row::Buttons(
+                        act(
+                            &format!("Position: {}", layer.position.name()),
+                            RaisedAct::Position(id.clone()),
+                        ),
+                        Some(act("Remove", RaisedAct::RemoveLayer(id.clone()))),
+                    ));
+                }
+                let free = raised.available_layers(&name);
+                if !free.is_empty() {
+                    rows.push(Row::Header("Add a layer"));
+                    let add = |layer: &crate::raised::LayerInfo| {
+                        act(layer.name, RaisedAct::AddLayer(layer.id.to_owned()))
+                    };
+                    for pair in free.chunks(2) {
+                        rows.push(Row::Buttons(add(pair[0]), pair.get(1).copied().map(add)));
+                    }
+                    rows.push(Row::Paragraph(
+                        "The hotbar also moves the health, armor, food and air rows, the \
+                         experience bar and the held item's name."
+                            .into(),
+                    ));
+                }
+                rows.push(Row::Header("Groups"));
+                rows.push(Row::Buttons(
+                    act("Add group", RaisedAct::AddGroup),
+                    Some(act("Remove group", RaisedAct::RemoveGroup)),
+                ));
+            }
+            None => {
+                rows.push(Row::Paragraph(
+                    "There is no group, so nothing is moved.".into(),
+                ));
+                rows.push(Row::Buttons(act("Add group", RaisedAct::AddGroup), None));
+            }
+        }
+        rows.push(Row::Header("Selection indicator"));
+        rows.push(Row::Big(Opt::RaisedIndicator));
+        rows.push(Row::Paragraph(
+            "The hotbar's selector is a row short of its frame, which shows once the hotbar is \
+             raised. Patch draws that row. Replace uses the pack's own raised:hud/hotbar_selection \
+             where a resource pack has one, and Auto does, else patches. None leaves it."
+                .into(),
+        ));
+        rows.push(Row::Buttons(
+            button(
+                0.,
+                0.,
+                310.,
+                Text::literal("Reset Raised"),
+                Act::Raised(RaisedAct::Reset),
+            ),
+            None,
+        ));
+        rows
+    }
+    /// A button of Raised's page (`raised_rows`).
+    fn raised_act(&mut self, s: &mut Settings, act: &RaisedAct) -> Vec<Event> {
+        let shown = self.raised_shown(s);
+        let name = s.raised.name_at(shown);
+        match (act, name) {
+            (RaisedAct::Group(next), _) => {
+                let count = s.raised.groups.len().max(1);
+                self.raised_group = if *next {
+                    (shown + 1) % count
+                } else {
+                    (shown + count - 1) % count
+                };
+            }
+            (RaisedAct::AddGroup, _) => {
+                let added = s.raised.add_group();
+                self.raised_group = s
+                    .raised
+                    .names()
+                    .iter()
+                    .position(|name| *name == added)
+                    .unwrap_or(0);
+            }
+            (RaisedAct::RemoveGroup, Some(name)) => {
+                s.raised.remove_group(&name);
+                self.raised_group = shown;
+            }
+            (RaisedAct::Position(id), Some(name)) => s.raised.cycle_position(&name, id, self.shift),
+            (RaisedAct::RemoveLayer(id), Some(name)) => s.raised.remove_layer(&name, id),
+            (RaisedAct::AddLayer(id), Some(name)) => s.raised.add_layer(&name, id),
+            (RaisedAct::Reset, _) => {
+                s.raised = crate::raised::Config::default();
+                self.raised_group = 0;
+            }
+            _ => return Vec::new(),
+        }
+        vec![Event::Changed]
     }
     /// The chosen pack's profiles (`profile.<name>` in its shaders.properties, in
     /// `shaderpacks/` beside `options.txt`), for the Shader Packs page.
@@ -5822,6 +6024,7 @@ impl OptionsUi {
                             }
                             events.push(Event::Changed);
                         }
+                        Act::Raised(raised) => events.extend(self.raised_act(s, raised)),
                         Act::Key(name) => self.selected_key = Some(*name),
                         Act::KeyboardProfile => {
                             s.keypad.enabled ^= true;
@@ -7238,6 +7441,7 @@ impl OptionsUi {
                             }
                             events.push(Event::Changed);
                         }
+                        Act::Raised(raised) => events.extend(self.raised_act(s, &raised)),
                         Act::Key(name) => self.selected_key = Some(name),
                         Act::KeyboardProfile => {
                             s.keypad.enabled ^= true;
@@ -11989,6 +12193,108 @@ mod tests {
         let events = ui.click(&mut s, &atlas, x, y, size, [854, 480], false, false);
         assert!(events.contains(&Event::Changed));
         assert!(s.extras.music_off.is_empty());
+    }
+
+    /// Raised's page: groups added, shown one at a time and taken away, layers put in and out,
+    /// a layer's position gone through, the offsets and the selection indicator set, and all of
+    /// it put back.
+    #[test]
+    fn the_raised_page_edits_groups_layers_positions_and_offsets() {
+        use crate::raised::{ACTION_BAR, CHAT, HOTBAR, Position, SelectionIndicator};
+        let atlas = atlas();
+        let size = (960.0, 1400.0);
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.show(Page::Raised);
+        let press = |ui: &mut OptionsUi, s: &mut Settings, act: RaisedAct| {
+            let (widgets, ..) = ui.layout(s, size.0, size.1);
+            let want = Act::Raised(act);
+            let w = widgets
+                .into_iter()
+                .find(|w| matches!(&w.kind, WKind::Button { act, .. } if *act == want))
+                .unwrap_or_else(|| panic!("a button for {want:?}"));
+            let events = ui.click(
+                s,
+                &atlas,
+                w.x + w.w / 2.0,
+                w.y + w.h / 2.0,
+                size,
+                [854, 480],
+                false,
+                false,
+            );
+            assert!(events.contains(&Event::Changed), "{want:?}");
+        };
+        let has = |ui: &mut OptionsUi, s: &Settings, act: RaisedAct| {
+            let (widgets, ..) = ui.layout(s, size.0, size.1);
+            let want = Act::Raised(act);
+            widgets
+                .iter()
+                .any(|w| matches!(&w.kind, WKind::Button { act, .. } if *act == want))
+        };
+        // The mod's own start: one group holding the hotbar and the action bar, 2 up.
+        assert!(has(&mut ui, &s, RaisedAct::Position(HOTBAR.into())));
+        assert!(has(&mut ui, &s, RaisedAct::Position(ACTION_BAR.into())));
+        assert!(!has(&mut ui, &s, RaisedAct::Group(true)), "one group");
+        assert!(has(&mut ui, &s, RaisedAct::AddLayer(CHAT.into())));
+        // A layer's position goes on: Bottom to Top Left, which moves it in from both.
+        press(&mut ui, &mut s, RaisedAct::Position(HOTBAR.into()));
+        assert_eq!(
+            s.raised.groups["Default"].layers[HOTBAR].position,
+            Position::TopLeft
+        );
+        assert_eq!(s.raised.shift(HOTBAR), [0, 2]);
+        // A layer put in takes its place from the mod's list, and goes out again.
+        press(&mut ui, &mut s, RaisedAct::AddLayer(CHAT.into()));
+        assert_eq!(
+            s.raised.groups["Default"].layers[CHAT].position,
+            Position::BottomLeft
+        );
+        assert!(!has(&mut ui, &s, RaisedAct::AddLayer(CHAT.into())));
+        press(&mut ui, &mut s, RaisedAct::RemoveLayer(CHAT.into()));
+        assert!(!s.raised.groups["Default"].layers.contains_key(CHAT));
+        // A group added is the one shown, and the buttons go round the list.
+        press(&mut ui, &mut s, RaisedAct::AddGroup);
+        assert_eq!(s.raised.names(), ["Default", "Group"]);
+        assert_eq!(ui.raised_shown(&s), 1);
+        assert!(has(&mut ui, &s, RaisedAct::Group(true)));
+        press(&mut ui, &mut s, RaisedAct::AddLayer(CHAT.into()));
+        assert!(s.raised.groups["Group"].layers.contains_key(CHAT));
+        assert!(!s.raised.groups["Default"].layers.contains_key(CHAT));
+        press(&mut ui, &mut s, RaisedAct::Group(true));
+        assert_eq!(ui.raised_shown(&s), 0, "round to the first");
+        press(&mut ui, &mut s, RaisedAct::Group(false));
+        assert_eq!(ui.raised_shown(&s), 1, "and back");
+        // The offsets of the group shown are the sliders'.
+        Opt::RaisedX(1).set_slider(&mut s, 0.5);
+        Opt::RaisedY(1).set_slider(&mut s, 1.0);
+        let offset = s.raised.offset_at(1).unwrap();
+        assert_eq!((offset.x, offset.y), (128, 256));
+        assert_eq!(s.raised.offset_at(0).unwrap().y, 2, "the other is as it was");
+        assert!(Opt::RaisedX(1).label(&s).plain().contains("128 px"));
+        assert_eq!(Opt::RaisedY(1).slider_position(&s), Some(1.0));
+        assert_eq!(s.raised.shift(CHAT), [128, -256]);
+        // A group taken away takes its layers' move with it; the page shows one that is left.
+        press(&mut ui, &mut s, RaisedAct::RemoveGroup);
+        assert_eq!(s.raised.names(), ["Default"]);
+        assert_eq!(ui.raised_shown(&s), 0);
+        assert_eq!(s.raised.shift(CHAT), [0, 0]);
+        // The selection indicator goes round its four.
+        assert_eq!(s.raised.settings.selection_indicator, SelectionIndicator::Auto);
+        Opt::RaisedIndicator.cycle(&mut s, false, [0, 0]);
+        assert_eq!(s.raised.settings.selection_indicator, SelectionIndicator::None);
+        assert_eq!(
+            Opt::RaisedIndicator.label(&s).plain(),
+            "Selection indicator: None"
+        );
+        // Every group gone: a page with nothing to move, and a way to start again.
+        press(&mut ui, &mut s, RaisedAct::RemoveGroup);
+        assert!(s.raised.groups.is_empty());
+        assert!(has(&mut ui, &s, RaisedAct::AddGroup));
+        // And all back as the mod has it.
+        press(&mut ui, &mut s, RaisedAct::Reset);
+        assert_eq!(s.raised, crate::raised::Config::default());
+        assert_eq!(s.raised.shift(HOTBAR), [0, -2]);
     }
 
     #[test]
