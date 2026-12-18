@@ -1304,7 +1304,10 @@ impl Settings {
             ControlStyle::Mcpe => ControlStyle::GoyControl,
             ControlStyle::GoyControl => ControlStyle::Mcpe,
         };
-        for dir in [game_home.join("controls"), Self::system_dir(game_home, other)] {
+        for dir in [
+            game_home.join("controls"),
+            Self::system_dir(game_home, other),
+        ] {
             for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
                 if !entry.file_type().is_ok_and(|t| t.is_file()) {
                     continue;
@@ -2584,7 +2587,8 @@ mod tests {
         };
         // In the Controls folder itself, and in the other style's folder.
         goy.save_to(&tmp.join("controls/Pad Layout.json")).unwrap();
-        goy.save_to(&tmp.join("controls/mcpe/Strayed.json")).unwrap();
+        goy.save_to(&tmp.join("controls/mcpe/Strayed.json"))
+            .unwrap();
         // With a byte-order mark, as Notepad writes it.
         let mut marked = b"\xEF\xBB\xBF".to_vec();
         marked.extend(serde_json::to_vec(&goy).unwrap());
