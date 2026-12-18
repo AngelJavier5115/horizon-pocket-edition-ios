@@ -489,26 +489,6 @@
    ]
   },
   {
-   "id": "jei",
-   "kind": "native-mod",
-   "name": "JEI for Horizon",
-   "source": "https://github.com/enderliker/horizon-jei",
-   "versions": [
-    {
-     "version": "0.2.1",
-     "published": "2026-11-08",
-     "game": "26.3",
-     "file": {
-      "name": "jei-0.2.1.hnmod",
-      "url": "https://github.com/enderliker/horizon-jei/releases/download/v0.2.1/jei-0.2.1.hnmod",
-      "size": 31495,
-      "sha256": "d0a840069ff9fb877021829584df72441928a9283feb27df30d244837bc7f2af"
-     },
-     "api": "native-1/6560641ba51a452f6bc2407baa4eb1b3be517ca8/e8cd0aa38cffef49cb2e088ef716baa107148c02"
-    }
-   ]
-  },
-  {
    "id": "killc",
    "kind": "native-mod",
    "name": "KillC",

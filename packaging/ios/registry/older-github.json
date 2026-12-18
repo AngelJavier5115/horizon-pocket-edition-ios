@@ -111,13 +111,6 @@
    "denizsahin7744"
   ]
  ],
- "https://github.com/enderliker/horizon-jei": [
-  "An item and recipe viewer for Horizon (Rust Minecraft 26.3): a port of JustEnoughItems",
-  "MIT",
-  [
-   "enderliker"
-  ]
- ],
  "https://github.com/hhhhsffd/viahorizon": [
   "ViaHorizon: choose the Minecraft server version when playing with Horizon. Unofficial native Rust port.",
   "GPL-3.0",

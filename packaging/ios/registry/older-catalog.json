@@ -428,31 +428,6 @@
    ]
   },
   {
-   "id": "jei",
-   "kind": "native-mod",
-   "name": "JEI for Horizon",
-   "summary": "An item and recipe viewer for Horizon (Rust Minecraft 26.3): a port of JustEnoughItems",
-   "description": "Just Enough Items: every item in the game in a list beside your inventory, with a search, and for\nany item the recipes that make it and what it is used in.\n\n- Item tooltips say how many recipes make and use the item.\n- Bookmarks keep the items you need at hand, at the top left of the screen, from one world to the next.\n- A tab for each crafting station, recipe pages, and in creative a click gives you the item.\n\n## On a phone\n\nOpen your inventory: the list is beside it, and a tap on an item shows its recipes. Its keys (R for\nrecipes, U for uses, A to bookmark) can go on touch buttons of your own: add one in the layout editor\n(H > Controls) and give it the key.",
-   "authors": [
-    "enderliker"
-   ],
-   "license": "MIT",
-   "source": "https://github.com/enderliker/horizon-jei",
-   "versions": [
-    {
-     "version": "0.2.1",
-     "api": "native-1/6560641ba51a452f6bc2407baa4eb1b3be517ca8/e8cd0aa38cffef49cb2e088ef716baa107148c02",
-     "game": "26.3",
-     "file": {
-      "name": "jei-0.2.1.hnmod",
-      "url": "https://github.com/enderliker/horizon-jei/releases/download/v0.2.1/jei-0.2.1.hnmod",
-      "size": 31495,
-      "sha256": "d0a840069ff9fb877021829584df72441928a9283feb27df30d244837bc7f2af"
-     }
-    }
-   ]
-  },
-  {
    "id": "killc",
    "kind": "native-mod",
    "name": "KillC",

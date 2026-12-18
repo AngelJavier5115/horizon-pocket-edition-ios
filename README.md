@@ -138,7 +138,7 @@ Every mod is one of two kinds:
 | **NATIVE** | A mod with its own code | Tap **Install**, then **Build** (below) |
 | **OLDER** | A mod made in Horizon's older format, in the Catalog's **Older** tab | Tap **Install**, then **Build** (below) |
 
-**Older mods.** The **Older** tab has 36 of them, such as minimaps, JEI, Distant Horizons and
+**Older mods.** The **Older** tab has 35 of them, such as minimaps, Distant Horizons and
 HUDs. A row marked **OLDER · 30-60 MIN** needs the whole game built, so a build with it takes 30
 to 60 minutes; the Mods page names that mod before you tap **Build**. A mod's page says when its
 author calls it unfinished.

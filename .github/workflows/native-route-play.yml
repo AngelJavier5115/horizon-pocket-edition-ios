@@ -38,7 +38,7 @@ env:
   MODS: >-
     atlas ayynoxs_map_pack classic_zoom distant_horizons elytratrails fair_freecam
     fullbright_horizon fullbright_nofog held_item_info inventory_profiles
-    invisible_frames jei killc light_overlay lookat rarity_borders resourcify rider_hud
+    invisible_frames killc light_overlay lookat rarity_borders resourcify rider_hud
     rmotd shulker_peek stuck veinminer waymap waypoints appleskin armor_status coords_hud
     dynamiclights enchantmenthints jade rightharvest smartf3 status_effect_hud treefall zoom
    
@@ -191,7 +191,7 @@ jobs:
           - part: b
             mods: shulker_peek smartf3 status_effect_hud treefall waymap atlas ayynoxs_map_pack distant_horizons
           - part: c
-            mods: elytratrails fair_freecam fullbright_horizon fullbright_nofog held_item_info inventory_profiles invisible_frames jei
+            mods: elytratrails fair_freecam fullbright_horizon fullbright_nofog held_item_info inventory_profiles invisible_frames
           - part: d
             mods: killc light_overlay lookat rarity_borders resourcify rider_hud rmotd stuck waypoints
     env:
