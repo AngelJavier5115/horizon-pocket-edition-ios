@@ -2581,6 +2581,8 @@ pub struct OptionsUi {
     raised: crate::raised_screen::RaisedScreen,
     /// The box of Raised's Add and Rename windows, where a group's name is typed.
     raised_name: ui::EditBox,
+    /// Reset Raised was tapped once and asks for a second tap: it wipes the player's groups.
+    raised_reset_armed: bool,
     /// The custom button on its page came from the touch editor's Add, and goes back there.
     back_to_editor: bool,
     /// The canvas of a custom button's image.
@@ -2801,6 +2803,7 @@ impl Default for OptionsUi {
             custom_send,
             raised: Default::default(),
             raised_name,
+            raised_reset_armed: false,
             back_to_editor: false,
             painter: Painter::default(),
             mod_browser: Default::default(),
@@ -4115,6 +4118,7 @@ impl OptionsUi {
     }
     fn push(&mut self, page: Page) {
         self.relayout();
+        self.raised_reset_armed = false;
         self.finish_wardrobe_drag();
         self.stack.push(page);
         self.scroll = 0.0;
@@ -5022,13 +5026,18 @@ impl OptionsUi {
                         0.,
                         0.,
                         150.,
-                        Text::literal("Reset Raised"),
+                        Text::literal(if self.raised_reset_armed {
+                            "Tap Again To Reset"
+                        } else {
+                            "Reset Raised"
+                        }),
                         Act::RaisedReset,
                     )),
                 ));
                 rows.push(Row::Body(
                     "Raised moves the hotbar, chat and the rest of the HUD, by groups, with the \
-                     Raised mod's own screens. Reset puts its groups back as the mod has them."
+                     Raised mod's own screens. Reset puts its groups back as the mod has them; it \
+                     asks for a second tap first."
                         .into(),
                     false,
                 ));
@@ -5371,6 +5380,11 @@ impl OptionsUi {
     }
     /// Raised as the mod has it when it is first installed.
     fn raised_reset(&mut self, s: &mut Settings) -> Vec<Event> {
+        // It wipes the player's groups, and nothing brings them back: the first tap only asks.
+        if !std::mem::replace(&mut self.raised_reset_armed, true) {
+            return vec![Event::ButtonClick];
+        }
+        self.raised_reset_armed = false;
         s.raised = crate::raised::Config::default();
         self.raised.reset();
         vec![Event::Changed]
@@ -12235,18 +12249,25 @@ mod tests {
             })
             .expect("a Reset button");
         let (x, y) = (reset.x + reset.w / 2.0, reset.y + reset.h / 2.0);
-        let events = ui.click(
-            &mut s,
-            &atlas,
-            x,
-            y,
-            (427.0, 4000.0),
-            [854, 480],
-            false,
-            false,
-        );
+        s.raised.add_group_named("Keep");
+        let kept = s.raised.clone();
+        let tap_reset = |ui: &mut OptionsUi, s: &mut Settings| {
+            ui.click(s, &atlas, x, y, (427.0, 4000.0), [854, 480], false, false)
+        };
+        // It wipes the groups: the first tap only asks, the second does it.
+        let events = tap_reset(&mut ui, &mut s);
+        assert!(!events.contains(&Event::Changed));
+        assert_eq!(s.raised, kept, "nothing is lost on the first tap");
+        let events = tap_reset(&mut ui, &mut s);
         assert!(events.contains(&Event::Changed));
         assert_eq!(s.raised, crate::raised::Config::default());
+        // Leaving the page and coming back asks again.
+        s.raised.add_group_named("Keep");
+        let _ = tap_reset(&mut ui, &mut s);
+        ui.show(Page::Touch);
+        let events = tap_reset(&mut ui, &mut s);
+        assert!(!events.contains(&Event::Changed));
+        assert!(s.raised.groups.contains_key("Keep"));
     }
 
     #[test]

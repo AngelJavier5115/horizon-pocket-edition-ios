@@ -70,6 +70,12 @@ const SPRITES: &[(&str, &[u8])] = &[
         "position",
         include_bytes!("../../horizon-client/assets/raised/position.png"),
     ),
+    // The hotbar's square selection indicator, which Replace draws (a pack's own wins, as
+    // `hud/hotbar_selection`: `raised::SQUARE_SPRITE_KEY`).
+    (
+        "hud/hotbar_selection_default",
+        include_bytes!("../../horizon-client/assets/raised/hotbar_selection.png"),
+    ),
     (
         "layer/default",
         include_bytes!("../../horizon-client/assets/raised/layer_default.png"),
@@ -199,8 +205,11 @@ pub struct RaisedScreen {
     groups: ui::Scroll,
     selected: ui::Scroll,
     available: ui::Scroll,
-    /// The layer whose position button was pressed last: its row stays lit, as a list's picked row.
+    /// The row picked in the selected layers' list (a press on it, its position button too): it stays
+    /// lit, as a list's picked row.
     picked: Option<String>,
+    /// The row picked in the available layers' list.
+    picked_available: Option<String>,
     /// The offset slider a finger is on.
     slider: Option<Axis>,
     /// The groups' list brings the picked group into view the next time it is drawn.
@@ -304,8 +313,9 @@ pub(crate) struct Popup {
     pub(crate) main: Rect,
 }
 
-/// Room left between a window and the phone's keyboard above which it sits.
-const KEYBOARD_GAP: f32 = 4.0;
+/// Room left between a window and the phone's keyboard above which it sits: its help's two lines
+/// and the gap above them.
+const KEYBOARD_GAP: f32 = 24.0;
 
 /// A popup window of the mod, centred. `keyboard` is what the phone's keyboard covers of the
 /// screen's bottom (the mod's computer has none): a window it would hide rises above it, never
@@ -518,16 +528,33 @@ fn icon_key(atlas: &HudAtlas, id: &str) -> String {
 
 /// A label the way a widget draws its own: between `left` and `right`, sliding when it is wider.
 fn label(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, [left, right]: [f32; 2], rect: Rect) {
+    let centre = left + ((right - left) / 2.0).floor();
+    label_around(batch, atlas, text, centre, [left, right], rect);
+}
+
+/// [`label`] around the middle `centre` the mod gives it (`acceptScrolling`'s `centerX`), which is
+/// not always that of the room between `left` and `right`: beside an icon it still sits on the
+/// middle of the whole row.
+fn label_around(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    text: &str,
+    centre: f32,
+    [left, right]: [f32; 2],
+    rect: Rect,
+) {
     let (top, bottom) = (rect[1], rect[1] + rect[3]);
-    ui::scrolling_text(
+    ui::scrolling_text_around_at(
         batch,
         atlas,
         &t(text),
+        centre,
         left,
         right,
         top,
         bottom,
         ((top + bottom - 9.0) / 2.0).floor() + 1.0,
+        crate::hud_overlays::now_ms(),
         u32::MAX,
     );
 }
@@ -794,9 +821,10 @@ impl RaisedScreen {
         }
         if has && inside(g.edit, at) {
             self.view = View::Edit;
-            self.selected.amount = 0.0;
-            self.available.amount = 0.0;
+            self.namespace = 0;
+            self.top_of_lists();
             self.picked = None;
+            self.picked_available = None;
             return Click::Pressed;
         }
         if has && inside(g.rename, at) {
@@ -824,6 +852,9 @@ impl RaisedScreen {
         };
         if let Some((list, row, rect)) = self.press_lists(config, at, size) {
             match list {
+                // As the mod's rows take a press: its left square moves the layer to the other
+                // list, the position button of a layer cycles its edge, and the rest of the row
+                // only picks it.
                 List::Selected => {
                     let Some(id) = selected_layers(config, &group).get(row).cloned() else {
                         return Click::Nothing;
@@ -832,19 +863,30 @@ impl RaisedScreen {
                     if inside(position, at) {
                         config.cycle_position(&group, &id, false);
                         self.picked = Some(id);
-                    } else {
+                        return Click::Changed;
+                    }
+                    if at.0 < rect[0] + ENTRY {
                         config.remove_layer(&group, &id);
                         self.picked = None;
+                        self.top_of_lists();
+                        return Click::Changed;
                     }
-                    return Click::Changed;
+                    self.picked = Some(id);
+                    return Click::Pressed;
                 }
                 List::Available => {
                     let ids = available_layers(config, &group, self.namespace());
-                    if let Some(id) = ids.get(row) {
+                    let Some(id) = ids.get(row) else {
+                        return Click::Nothing;
+                    };
+                    if at.0 < rect[0] + ENTRY {
                         config.add_layer(&group, id);
+                        self.picked_available = None;
+                        self.top_of_lists();
                         return Click::Changed;
                     }
-                    return Click::Nothing;
+                    self.picked_available = Some((*id).to_owned());
+                    return Click::Pressed;
                 }
                 List::Groups => {}
             }
@@ -871,10 +913,17 @@ impl RaisedScreen {
                     (now + count - 1) % count
                 };
                 self.available.amount = 0.0;
+                self.picked_available = None;
                 return Click::Pressed;
             }
         }
         Click::Nothing
+    }
+
+    /// Both lists of the editor back at their top, as the mod's lists are after a layer moves.
+    fn top_of_lists(&mut self) {
+        self.selected.amount = 0.0;
+        self.available.amount = 0.0;
     }
 
     fn press_window(
@@ -951,14 +1000,23 @@ impl RaisedScreen {
     }
 
     /// The lines of help under the window: what to do here, in plain words.
-    fn help(&self, config: &Config) -> Vec<String> {
+    fn help(&self, config: &Config, typed: &str) -> Vec<String> {
+        // What the mod's tooltip on a greyed Confirm says, where there is no pointer to rest on it:
+        // a name another group has. A rename's own name is not one that is wrong, only unchanged.
+        let own = self.view == View::Rename && self.group.as_deref() == Some(typed);
+        if matches!(self.view, View::Add | View::Rename)
+            && config.groups.contains_key(typed)
+            && !own
+        {
+            return vec![format!("A group already exists under the name '{typed}'.")];
+        }
         let lines: &[&str] = match self.view {
             View::Select if self.picked(config).is_some() => {
                 &["Tap Edit to choose what this group moves."]
             }
             View::Select => &["Tap a group to pick it, or + to make a new one."],
             View::Edit => &[
-                "Tap a layer to move it between the two lists.",
+                "Tap a layer's picture to move it to the other list.",
                 "Arrow: the edge it sits at. Sliders: how far it moves.",
             ],
             View::Add => &["Tap the box, type a name for the new group, then tap Confirm."],
@@ -1007,19 +1065,32 @@ impl RaisedScreen {
             View::Edit => edit(size).frame,
             _ => select(size).frame,
         });
-        self.draw_help(config, batch, atlas, frame);
+        let typed = if matches!(self.view, View::Add | View::Rename) {
+            field.value.trim()
+        } else {
+            ""
+        };
+        self.draw_help(config, batch, atlas, frame, typed);
         tip
     }
 
     /// The help, under the window if the screen has the room for each line.
-    fn draw_help(&self, config: &Config, batch: &mut HudBatch, atlas: &HudAtlas, frame: Rect) {
+    fn draw_help(
+        &self,
+        config: &Config,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        frame: Rect,
+        typed: &str,
+    ) {
         let width = (batch.width - 16.0).clamp(100.0, 400.0);
         let lines: Vec<Text> = self
-            .help(config)
+            .help(config, typed)
             .iter()
             .flat_map(|line| atlas.font.split(&t(line.as_str()), width))
             .collect();
-        let room = batch.height - (frame[1] + frame[3]) - 4.0;
+        // Above the phone's keyboard, where one is up.
+        let room = batch.height - self.keyboard - (frame[1] + frame[3]) - 4.0;
         let fit = (room / 10.0).floor().max(0.0) as usize;
         for (i, line) in lines.iter().take(fit).enumerate() {
             let y = frame[1] + frame[3] + 4.0 + i as f32 * 10.0;
@@ -1134,10 +1205,11 @@ impl RaisedScreen {
         let several = raised::layer_namespaces().len() > 1;
         button(batch, atlas, g.previous, "<", several, cursor);
         button(batch, atlas, g.next, ">", several, cursor);
-        label(
+        label_around(
             batch,
             atlas,
             &group,
+            g.left[0] + (g.left[2] / 2.0).floor(),
             [g.left[0] + ROW + GAP, g.left[0] + g.left[2]],
             [g.left[0], g.left[1], g.left[2], ROW],
         );
@@ -1257,6 +1329,9 @@ impl RaisedScreen {
                 continue;
             }
             let row = [g.available[0], top, wide, ENTRY];
+            if self.picked_available.as_deref() == Some(*id) {
+                picked_box(batch, atlas, row);
+            }
             let on = inside(g.available, cursor) && inside(row, cursor);
             ui::blit_sprite(
                 batch,
@@ -1273,10 +1348,11 @@ impl RaisedScreen {
             } else {
                 title(path_of(id))
             };
-            label(
+            label_around(
                 batch,
                 atlas,
                 &text,
+                row[0] + (wide / 2.0).floor(),
                 [row[0] + GAP + ROW + GAP, row[0] + wide - GAP],
                 row,
             );
@@ -1390,10 +1466,11 @@ impl RaisedScreen {
             _ => "Settings",
         };
         let [x, y, w, _] = p.panel;
-        label(
+        label_around(
             batch,
             atlas,
             heading,
+            x + (w / 2.0).floor(),
             [x + ROW + GAP, x + w],
             [x, y, w, ROW],
         );
@@ -1539,9 +1616,10 @@ mod tests {
         assert!(!f.field.focused, "its old place is not the box any more");
         assert_eq!(f.press(new.input), Click::Nothing);
         assert!(f.field.focused);
-        // And it is drawn there: the batch holds the window at the new place.
+        // And it is drawn there: the box is laid where a tap reads it, above the keyboard.
         let batch = f.draw((0.0, 0.0));
         assert!(!batch.vertices.is_empty());
+        assert_eq!((f.field.x, f.field.y), (new.input[0], new.input[1]));
         f.field.insert_text("Up");
         assert_eq!(f.press(new.main), Click::Changed);
         assert_eq!(f.config.names(), ["Default", "Up"]);
@@ -1697,8 +1775,9 @@ mod tests {
         let free = available_layers(&f.config, "Default", "minecraft");
         assert!(free.contains(&CHAT) && !free.contains(&HOTBAR));
         assert_eq!(free[0], "minecraft:bossbar");
-        // A tap on a free layer puts it in the group, at its position; one on a held layer
-        // takes it out.
+        // A tap on the rest of a layer's row only picks it, as in the mod. Its left square moves it
+        // to the other list: a free layer goes in the group, at its position, a held one comes
+        // out, and both lists are back at their top.
         let chat = free.iter().position(|id| *id == CHAT).unwrap();
         let row = [
             g.available[0],
@@ -1706,7 +1785,17 @@ mod tests {
             142.0,
             ENTRY,
         ];
-        assert_eq!(f.press(row), Click::Changed);
+        assert_eq!(f.press(row), Click::Pressed);
+        assert_eq!(f.screen.picked_available.as_deref(), Some(CHAT));
+        assert!(!f.config.groups["Default"].layers.contains_key(CHAT));
+        f.screen.selected.amount = 7.0;
+        f.screen.available.amount = 7.0;
+        assert_eq!(f.press([row[0], row[1], ENTRY, ENTRY]), Click::Changed);
+        assert_eq!(
+            (f.screen.selected.amount, f.screen.available.amount),
+            (0.0, 0.0)
+        );
+        assert_eq!(f.screen.picked_available, None);
         assert_eq!(
             f.config.groups["Default"].layers[CHAT].position,
             Position::BottomLeft
@@ -1725,8 +1814,14 @@ mod tests {
         );
         assert_eq!(f.screen.picked.as_deref(), Some(HOTBAR));
         f.config.set_position("Default", HOTBAR, Position::Bottom);
-        assert_eq!(f.press(selected_row(1)), Click::Changed);
+        // The rest of a held layer's row only picks it; its left square takes it out.
+        assert_eq!(f.press(selected_row(1)), Click::Pressed);
+        assert!(f.config.groups["Default"].layers.contains_key(CHAT));
+        assert_eq!(f.screen.picked.as_deref(), Some(CHAT));
+        let held = selected_row(1);
+        assert_eq!(f.press([held[0], held[1], ENTRY, ENTRY]), Click::Changed);
         assert!(!f.config.groups["Default"].layers.contains_key(CHAT));
+        assert_eq!(f.screen.picked, None);
         // The sliders go from nothing to the screen's width and height.
         let at = |rect: Rect, unit: f32| (rect[0] + 4.0 + unit * (rect[2] - 8.0), rect[1] + 10.0);
         let drag = |f: &mut Fixture, rect: Rect, unit: f32, down: bool| {
@@ -1782,14 +1877,18 @@ mod tests {
         assert_eq!(f.press(g.previous), Click::Pressed);
         assert_eq!(f.screen.namespace(), "compass", "and back to the last");
         // A mod's layer goes in at none, as the mod's registry puts it.
-        let row = [g.available[0], g.available[1], 142.0, ENTRY];
-        assert_eq!(f.press(row), Click::Changed);
+        let square = [g.available[0], g.available[1], ENTRY, ENTRY];
+        assert_eq!(f.press(square), Click::Changed);
         assert_eq!(
             f.config.groups["Default"].layers["compass:bar"].position,
             Position::None
         );
         assert!(f.config.holds("compass:bar"));
         assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
+        // The editor opens on the game's own layers each time, as the mod's new screen does.
+        assert_eq!(f.press(g.back), Click::Pressed);
+        assert_eq!(f.press(select(SIZE).edit), Click::Pressed);
+        assert_eq!(f.screen.namespace(), "minecraft");
     }
 
     /// The settings window cycles the selection indicator; the page's Back steps out of each

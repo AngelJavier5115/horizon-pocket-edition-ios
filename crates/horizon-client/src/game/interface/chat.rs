@@ -1821,7 +1821,11 @@ impl Game<'_> {
             .ui
             .chat_opened
             .map_or(0, |t| t.elapsed().as_millis() as u64);
-        screen.resize(&m, &c, batch.width as i32, batch.height as i32);
+        // Raised moves the text field and narrows it by what it moves it by, on each side
+        // (`ChatScreenMixin.adjustChatInput`: `width - 4 - 2 * x`), so a field pushed in from the
+        // left still ends inside the screen. No move, the screen's own width.
+        let narrowed = (batch.width as i32).saturating_sub(input_shift[0].saturating_mul(2));
+        screen.resize(&m, &c, narrowed.max(40), batch.height as i32);
         let mark = super::raised_hud::HudShift::begin(batch);
         let draws = screen.draw(&m, input_mouse, blink, background);
         let tooltip = horizon_client::screen_draw::paint(batch, &self.gui.atlas, &draws);

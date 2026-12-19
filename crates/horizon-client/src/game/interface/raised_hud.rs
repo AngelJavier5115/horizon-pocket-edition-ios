@@ -97,10 +97,10 @@ impl Game<'_> {
         drawn
     }
 
-    /// Mends the hotbar's selection indicator: a pack's square sprite takes the vanilla one's
-    /// place, and once Raised has lifted the hotbar the vanilla sprite gets the row it is short
-    /// of, a row that was below the screen's edge until now
-    /// (`horizon_client::raised::mend_selection`).
+    /// Mends the hotbar's selection indicator: the square sprite (a pack's, else the mod's own)
+    /// takes the vanilla one's place where the setting says, and otherwise, once Raised has
+    /// lifted the hotbar, the vanilla sprite gets the row it is short of, a row that was below the
+    /// screen's edge until now (`horizon_client::raised::mend_selection`).
     pub(in crate::game) fn raised_mend_hotbar(
         &self,
         draws: &mut Vec<horizon_client::hud_layout::GuiDraw>,
@@ -111,12 +111,13 @@ impl Game<'_> {
             let how = raised.settings.selection_indicator;
             if how != horizon_client::raised::SelectionIndicator::None {
                 let lifted = raised.shift(horizon_client::raised::HOTBAR)[1] < 0;
-                let square = self
+                // Whether a resource pack brought its own square sprite (Auto looks for it).
+                let pack = self
                     .gui
                     .atlas
                     .sprites
                     .contains_key(horizon_client::raised::SQUARE_SPRITE_KEY);
-                horizon_client::raised::mend_selection(draws, how, square, lifted);
+                horizon_client::raised::mend_selection(draws, how, pack, lifted);
             }
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -130,5 +131,55 @@ impl Game<'_> {
     pub(in crate::game) fn raised_unshifted(&self, id: &str, point: [f32; 2]) -> [f32; 2] {
         let [dx, dy] = self.raised_shift(id);
         [point[0] - dx as f32, point[1] - dy as f32]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_client::hud::HudVertex;
+
+    fn vertex(x: f32, y: f32) -> HudVertex {
+        HudVertex {
+            pos: [x, y],
+            ..bytemuck::Zeroable::zeroed()
+        }
+    }
+
+    #[test]
+    fn a_layer_moves_what_it_drew_and_its_items_scissors_and_nothing_else() {
+        let mut batch = HudBatch::scratch([800, 600]);
+        let scale = batch.scale;
+        // Drawn before the layer: it stays.
+        batch.vertices.push(vertex(1.0, 2.0));
+        batch.blends.push((0..1, Blend::Depth([10, 10, 5, 5])));
+        let mark = HudShift::begin(&batch);
+        batch.vertices.push(vertex(10.0, 20.0));
+        batch.vertices.push(vertex(14.0, 24.0));
+        batch.blends.push((1..3, Blend::Depth([100, 200, 30, 30])));
+        batch
+            .blends
+            .push((3..4, Blend::DepthGlint([100, 200, 30, 30])));
+        batch.blends.push((4..5, Blend::Alpha));
+        mark.finish(&mut batch, [3, -5]);
+        assert_eq!(batch.vertices[0].pos, [1.0, 2.0]);
+        assert_eq!(batch.vertices[1].pos, [13.0, 15.0]);
+        assert_eq!(batch.vertices[2].pos, [17.0, 19.0]);
+        assert_eq!(batch.blends[0].1, Blend::Depth([10, 10, 5, 5]));
+        let (px, py) = ((3.0 * scale).round() as i64, (-5.0 * scale).round() as i64);
+        let moved = [(100 + px) as u32, (200 + py) as u32, 30, 30];
+        assert_eq!(batch.blends[1].1, Blend::Depth(moved));
+        assert_eq!(batch.blends[2].1, Blend::DepthGlint(moved));
+        assert_eq!(batch.blends[3].1, Blend::Alpha);
+        // A layer moved past the screen's corner has no scissor left there, not a wrapped one.
+        let mark = HudShift::begin(&batch);
+        batch.vertices.push(vertex(0.0, 0.0));
+        batch.blends.push((5..6, Blend::Depth([4, 4, 8, 8])));
+        mark.finish(&mut batch, [-1000, -1000]);
+        assert_eq!(batch.blends[4].1, Blend::Depth([0, 0, 8, 8]));
+        // Not moved: nothing changes.
+        let before = batch.vertices[1].pos;
+        HudShift::begin(&batch).finish(&mut batch, [0, 0]);
+        assert_eq!(batch.vertices[1].pos, before);
     }
 }

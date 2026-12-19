@@ -464,7 +464,9 @@ impl Game<'_> {
                     (wi / 2 - half) as f32 + dx,
                     dy.max(0.0),
                     (2 * half) as f32,
-                    (bottom as f32 + dy).max(0.0),
+                    // Moved down, the bars' height is the same from `y`; moved up, what is left
+                    // of them below the view's top.
+                    (bottom as f32 + dy.min(0.0)).max(0.0),
                 ],
             );
         }

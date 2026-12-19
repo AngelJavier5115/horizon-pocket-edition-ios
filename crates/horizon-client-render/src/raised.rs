@@ -628,10 +628,18 @@ impl Config {
     /// not read (a file the player is mid-way through editing is not written over until the
     /// next change).
     pub fn load(path: &Path) -> Self {
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Config>(&bytes).ok())
-            .unwrap_or_default()
+        let Ok(bytes) = std::fs::read(path) else {
+            return Self::default();
+        };
+        match serde_json::from_slice::<Config>(&bytes) {
+            Ok(config) => config,
+            Err(_) => {
+                // A file this cannot read (a slip of the hand, a value of a later version) would be
+                // written over by the defaults at the next change: it is kept beside, as it was.
+                let _ = std::fs::write(path.with_extension("json.bad"), &bytes);
+                Self::default()
+            }
+        }
     }
 
     /// `Config.save`. The defaults write no file: there is nothing of the player's to keep.
@@ -649,17 +657,13 @@ impl Config {
 const SELECTION: &str = "hud/hotbar_selection";
 
 /// Mends the selection indicator in the hotbar's `draws` (`HudMixin.patchHotbarSelector` and
-/// `replaceHotbarSelector*`): with `square` (a pack brought `raised:hud/hotbar_selection`) the
-/// square sprite takes its place wherever the hotbar is, as the mod's does; otherwise, once
-/// the hotbar is `lifted` (the row it lacks was under the screen's edge before), the sprite's top
-/// row is drawn once more under it, which is what the missing 24th row is. (The mod's Replace with
-/// no such sprite draws a missing texture; this draws the patch, the sprite that is there.)
-pub fn mend_selection(
-    draws: &mut Vec<GuiDraw>,
-    how: SelectionIndicator,
-    square: bool,
-    lifted: bool,
-) {
+/// `replaceHotbarSelector*`). Replace always draws the mod's square sprite in the vanilla one's
+/// place, wherever the hotbar is; Auto does when a resource `pack` brought its own
+/// (`raised:hud/hotbar_selection`), and patches otherwise: once the hotbar is `lifted` (the row it
+/// lacks was under the screen's edge before), the sprite's top row is drawn once more under it,
+/// which is what the missing 24th row is. The sprite is the pack's when it has one, the mod's own
+/// (bundled) when not.
+pub fn mend_selection(draws: &mut Vec<GuiDraw>, how: SelectionIndicator, pack: bool, lifted: bool) {
     if how == SelectionIndicator::None {
         return;
     }
@@ -680,11 +684,20 @@ pub fn mend_selection(
     else {
         return;
     };
-    let wants_square = matches!(how, SelectionIndicator::Replace | SelectionIndicator::Auto);
-    if wants_square && square {
-        // The pack's sprite is a namespace's own: it is drawn from the atlas by its key.
+    let wants_square = match how {
+        SelectionIndicator::Replace => true,
+        SelectionIndicator::Auto => pack,
+        SelectionIndicator::Patch | SelectionIndicator::None => false,
+    };
+    if wants_square {
+        // A namespace's own sprite: it is drawn from the atlas by its key.
+        let texture = if pack {
+            SQUARE_SPRITE_KEY
+        } else {
+            SQUARE_DEFAULT_KEY
+        };
         draws[at] = GuiDraw::Blit {
-            texture: SQUARE_SPRITE_KEY.into(),
+            texture: texture.into(),
             blend,
             x,
             y,
@@ -721,6 +734,10 @@ pub fn mend_selection(
 /// The atlas's name for a pack's square indicator (`raised:hud/hotbar_selection`): the pack has
 /// one when the atlas has a sprite by it.
 pub const SQUARE_SPRITE_KEY: &str = "raised:gui/sprites/hud/hotbar_selection";
+
+/// The mod's own square indicator, bundled (`raised_screen::SPRITES`): what Replace draws when no
+/// pack has brought one.
+pub const SQUARE_DEFAULT_KEY: &str = "raised:gui/sprites/hud/hotbar_selection_default";
 
 #[cfg(test)]
 mod tests {
@@ -971,6 +988,10 @@ mod tests {
         std::fs::write(&path, "{ not json").unwrap();
         assert_eq!(Config::load(&path), Config::default());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+        // And it is kept beside, for the next change writes the defaults over it.
+        let kept = path.with_extension("json.bad");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ not json");
+        let _ = std::fs::remove_file(&kept);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1074,9 +1095,16 @@ mod tests {
         let mut draws = hotbar();
         mend_selection(&mut draws, SelectionIndicator::Patch, true, true);
         assert_eq!(draws.len(), 3);
-        // Replace with no square one to use is the patch.
+        // Replace with no pack's square one draws the mod's own, and Auto patches.
         let mut draws = hotbar();
         mend_selection(&mut draws, SelectionIndicator::Replace, false, true);
+        assert_eq!(draws.len(), 2);
+        let GuiDraw::Blit { texture, h, .. } = &draws[1] else {
+            panic!("a blit");
+        };
+        assert_eq!((&**texture, *h), (SQUARE_DEFAULT_KEY, 24));
+        let mut draws = hotbar();
+        mend_selection(&mut draws, SelectionIndicator::Auto, false, true);
         assert_eq!(draws.len(), 3);
         // A hotbar without a selection (a spectator's) is left as it is.
         let mut draws = vec![sprite("hud/hotbar", 100, 218, 182, 22)];
@@ -1103,11 +1131,7 @@ mod tests {
             assert_eq!((&**texture, *h), (SQUARE_SPRITE_KEY, 24), "{how:?}");
         }
         // Not lifted, the row the sprite lacks is under the screen's edge: nothing to mend.
-        for how in [
-            SelectionIndicator::Patch,
-            SelectionIndicator::Replace,
-            SelectionIndicator::Auto,
-        ] {
+        for how in [SelectionIndicator::Patch, SelectionIndicator::Auto] {
             let mut draws = hotbar();
             mend_selection(&mut draws, how, false, false);
             assert_eq!(draws, hotbar(), "{how:?}");
@@ -1116,5 +1140,12 @@ mod tests {
         let mut draws = hotbar();
         mend_selection(&mut draws, SelectionIndicator::Patch, true, false);
         assert_eq!(draws, hotbar());
+        // Replace draws the mod's own where the hotbar is, as the mod's does.
+        let mut draws = hotbar();
+        mend_selection(&mut draws, SelectionIndicator::Replace, false, false);
+        let GuiDraw::Blit { texture, h, .. } = &draws[1] else {
+            panic!("a blit");
+        };
+        assert_eq!((&**texture, *h), (SQUARE_DEFAULT_KEY, 24));
     }
 }
