@@ -1305,9 +1305,10 @@ pub(super) fn set_prepass(on: bool) {
 }
 
 /// The Auto profile, or `HORIZON_SHADER_PACK_PREPASS=1`: solid terrain draws its depth first with
-/// the program's own vertex stage and only the atlas' alpha test, then the program shades with
-/// depth writes off, so a phone's GPU can drop what is hidden before running the pack's fragment
-/// stage (grass and leaves stacked in front of each other otherwise run it once per layer).
+/// the program's own vertex stage and only the atlas' alpha test, then the program shades what
+/// stays in front (it still writes depth for the texels the depth pass left out), so a phone's
+/// GPU can drop what is hidden before running the pack's fragment stage (grass and leaves
+/// stacked in front of each other otherwise run it once per layer).
 pub(super) fn prepass_wanted() -> bool {
     PREPASS.load(std::sync::atomic::Ordering::Relaxed)
         || std::env::var_os("HORIZON_SHADER_PACK_PREPASS").is_some()
@@ -2131,8 +2132,12 @@ fn build_pass(
             },
             depth_stencil: geometry.map(|g| wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                // After the depth pass, only what stays in front passes.
-                depth_write_enabled: Some(g.depth_write && prepass.is_none()),
+                // After the depth pass, only what stays in front passes (the depth pass's own
+                // depth sits a hair farther, so equal-or-nearer still passes). The program keeps
+                // writing depth: a texel between the program's own alpha cut and the depth pass's
+                // cut never reached the depth pass, and without its own depth what is drawn
+                // after it (a trunk behind a leaf's edge) shows through it.
+                depth_write_enabled: Some(g.depth_write),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: if p.name == "gbuffers_damagedblock" {

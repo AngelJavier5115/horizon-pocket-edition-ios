@@ -143,6 +143,19 @@ pub(super) fn instance(origin: [f32; 3], fade: u32) -> [f32; 4] {
     ]
 }
 
+/// Whether a tile lies wholly at or past `reach` blocks from the camera, going by the nearest
+/// point of its footprint on the ground (the tile's corner is `origin` from the camera, its sides
+/// `size` blocks). A shader pack's fog takes everything that far out (`far`, the chunk render
+/// distance), so a tile past it is drawn for nothing. Flat distance: the true one is never less.
+pub(super) fn beyond_reach(origin: [f32; 3], size: i32, reach: f32) -> bool {
+    let size = size as f32;
+    // How far the camera (0) is from the span [low, low + size] on one axis.
+    let gap = |low: f32| low.max(-(low + size)).max(0.0);
+    let (x, z) = (gap(origin[0]), gap(origin[2]));
+    // No reach (not known) keeps every tile.
+    reach > 0.0 && x * x + z * z >= reach * reach
+}
+
 pub(super) struct Visible {
     pub key: TileKey,
     pub distance: u64,
@@ -538,6 +551,33 @@ mod tests {
         // A section's largest code keeps its UV step exact (terrain_uv).
         let w = 129.0f32 + 1.0 / 32768.0;
         assert_eq!(w.fract(), 1.0 / 32768.0);
+    }
+
+    #[test]
+    fn a_tile_is_beyond_reach_by_its_nearest_ground_point() {
+        let reach = 192.0;
+        // A tile whose near edge is exactly at the reach is past it ("at least").
+        assert!(beyond_reach([192.0, 0.0, 0.0], 16, reach));
+        assert!(!beyond_reach([191.0, 0.0, 0.0], 16, reach));
+        // The camera over the tile, or within a span of it: never past.
+        assert!(!beyond_reach([-5.0, 0.0, -5.0], 16, reach));
+        assert!(!beyond_reach([-1000.0, 0.0, -8.0], 2048, reach));
+        // Behind the camera counts by the tile's far edge, on either axis.
+        assert!(beyond_reach([-300.0, 0.0, 0.0], 16, reach));
+        assert!(!beyond_reach([-300.0, 0.0, 0.0], 128, reach));
+        assert!(beyond_reach([0.0, 0.0, -300.0], 16, reach));
+        // A corner is measured across both axes, not each alone.
+        assert!(beyond_reach([140.0, 0.0, 140.0], 16, reach));
+        assert!(!beyond_reach([130.0, 0.0, 130.0], 16, reach));
+        // A coarse tile that reaches the camera's circle is drawn however wide it is.
+        assert!(!beyond_reach([100.0, 0.0, -1000.0], 2048, reach));
+        // Height does not count.
+        assert_eq!(
+            beyond_reach([200.0, 5000.0, 0.0], 16, reach),
+            beyond_reach([200.0, -5000.0, 0.0], 16, reach)
+        );
+        // Without a reach nothing is dropped.
+        assert!(!beyond_reach([5000.0, 0.0, 0.0], 16, 0.0));
     }
 
     #[test]

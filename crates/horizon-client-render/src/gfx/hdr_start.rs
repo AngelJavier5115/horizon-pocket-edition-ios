@@ -40,7 +40,7 @@ impl Renderer {
     /// renderer's marker as it turns off.
     pub(super) fn mark_hdr_start(&mut self, on: bool, marker: &std::path::Path) {
         if !on {
-            self.drop_hdr_marker();
+            self.remove_hdr_marker();
         } else if self.surface.is_some()
             && let Some(driver) = &self.hdr_driver
         {
@@ -55,9 +55,14 @@ impl Renderer {
         self.hdr_driver.as_deref()
     }
 
-    /// Removes this renderer's marker of an HDR output that hasn't presented a frame yet, for a
-    /// clean exit: only a crash may leave it.
+    /// Removes this renderer's marker of an HDR output that hasn't presented a frame yet, and its
+    /// shader pack's (`drop_pack_marker`), for a clean exit: only a crash may leave them.
     pub fn drop_hdr_marker(&mut self) {
+        self.remove_hdr_marker();
+        self.drop_pack_marker();
+    }
+
+    fn remove_hdr_marker(&mut self) {
         if let Some(marker) = self.hdr_marker.take() {
             let _ = std::fs::remove_file(marker);
         }

@@ -46,6 +46,20 @@ pub fn far_packing() -> bool {
     *ON.get_or_init(|| std::env::var("HORIZON_FAR_PACK").as_deref() != Ok("0"))
 }
 
+/// Whether far tiles meshed from now on keep their plain vertices: set by the renderer while a
+/// shader pack's terrain program draws (`Renderer::follow_packed_layout`). Its vertex stage
+/// unpacks a section's records (`pack_atlas::PULL_FLAT`) but not a far tile's, which it would
+/// read past the arena page.
+static PLAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn plain_tiles(on: bool) {
+    PLAIN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn tiles_plain() -> bool {
+    PLAIN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The widest rectangle a record's 11-bit width and height hold. `lod::mesh`
 /// splits a face at `MAX_FACE` = 1024 blocks unless it scales its UVs instead,
 /// and a scaled face does not pack, so this is never the binding limit.
@@ -255,7 +269,7 @@ pub fn corners(words: [u32; 6]) -> Option<[TerrainVertex; 4]> {
 /// renderer reads that layout. Call it after `SectionMesh::sort_solid`, which
 /// reorders the quads and clears whatever layout was there.
 pub fn lay_out(mesh: &mut crate::mesher::SectionMesh) {
-    if !packed::packing() || !far_packing() {
+    if !packed::packing() || !far_packing() || tiles_plain() {
         return;
     }
     mesh.packed = layout(&mesh.solid);

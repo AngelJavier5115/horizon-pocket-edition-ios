@@ -327,6 +327,18 @@ impl Game<'_> {
         partial: f32,
         sky: &horizon_client::environment::Sky,
     ) -> PackInputs {
+        // The pack this start turned off, because it was running when the last start ended
+        // (`graphics::PACK_MARKER`): said once, in the first world.
+        if self.player.is_some()
+            && let Some(name) = horizon_client::graphics::take_pack_turned_off()
+        {
+            self.system_message(Text::colored(
+                format!(
+                    "Shader pack {name} was turned off because the game stopped while it was running. Pick it again to try once more"
+                ),
+                0xFF5555,
+            ));
+        }
         // A `shaders/` pack lights the faces itself unless `oldLighting=true`: sections mesh
         // without the game's face shading (the pack loaded or dropped below shows next frame).
         let pack_lighting = self.pack_ids.as_ref().is_some_and(|ids| !ids.old_lighting);
@@ -569,6 +581,13 @@ impl Game<'_> {
                         // packs; the world draws without the pack until they are.
                         let program_folder = folder.clone();
                         let pack_name = name.to_owned();
+                        // A pack can end the app without a word (a GPU that runs out of time, a
+                        // memory kill): the renderer marks its use, and the next start loads no
+                        // pack that was running when the last ended (`graphics::PACK_MARKER`).
+                        renderer.set_pack_marker(
+                            Self::options_path()
+                                .with_file_name(horizon_client::graphics::PACK_MARKER),
+                        );
                         renderer.load_shader_pack(
                             dimension,
                             move || {
@@ -809,6 +828,11 @@ impl Game<'_> {
     /// The device was lost with a pack picked: most likely its frames were too long for the
     /// driver, so the rebuilt renderer starts without it and it stays off at the next start.
     pub(super) fn shader_pack_lost_device(&mut self) {
+        // The renderer that marked the pack's use goes with the device, and the pack is off now:
+        // a marker left behind would turn off whichever pack is picked next, at the next start.
+        let _ = std::fs::remove_file(
+            Self::options_path().with_file_name(horizon_client::graphics::PACK_MARKER),
+        );
         if self.settings.horizon.shader_pack.is_empty() {
             return;
         }
