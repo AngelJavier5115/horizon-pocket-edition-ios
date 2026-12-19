@@ -112,7 +112,6 @@ impl OptionsUi {
     }
     /// Build every widget of the current page.
     pub(super) fn layout(&mut self, s: &Settings, w: f32, h: f32) -> (Vec<Widget>, f32, f32, f32) {
-        self.layout_size = (w, h);
         let mut out = Vec::new();
         let mut rows = ListRows::default();
         let page = self.page();
@@ -671,8 +670,8 @@ impl OptionsUi {
                 ));
                 out.push(button(cx + 4.0, h - 28.0, 150.0, tr("gui.done"), Act::Done));
             }
-            // Drawn by `pack_screen` and `mods_screen`.
-            Page::Packs | Page::Mods => {}
+            // Drawn by `pack_screen`, `mods_screen` and `raised_screen`.
+            Page::Packs | Page::Mods | Page::Raised => {}
             _ => {
                 let wardrobe = self.wardrobe_columns(w);
                 let (list_left, list_w) = wardrobe
@@ -900,18 +899,6 @@ impl OptionsUi {
                         Row::SendField => {
                             // Drawn and edited by the page itself.
                             let field = &mut self.custom_send;
-                            (field.x, field.y) = (cx - 155.0, y + 2.0);
-                            (field.width, field.height) = (310.0, 20.0);
-                            y += 25.0;
-                        }
-                        Row::RaisedField => {
-                            // Drawn and edited by the page itself (`raised_name`): the group
-                            // shown, by its name, unless the box is being typed in.
-                            let name = s.raised.name_at(self.raised_shown(s)).unwrap_or_default();
-                            let field = &mut self.raised_name;
-                            if !field.focused && field.value != name {
-                                field.set_value(&name);
-                            }
                             (field.x, field.y) = (cx - 155.0, y + 2.0);
                             (field.width, field.height) = (310.0, 20.0);
                             y += 25.0;

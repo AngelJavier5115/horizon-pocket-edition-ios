@@ -877,12 +877,6 @@ pub enum Opt {
     TouchHotbarSize,
     /// Horizon PE: `touch.hotbar_magnifier`.
     TouchHotbarMagnifier,
-    /// Horizon PE: Raised (`raised.rs`): the x and the y offset of the group listed `.0`th, with
-    /// the most it goes to `.1` (the screen's width and height in GUI pixels, as the mod's
-    /// sliders go), and how the hotbar's selection indicator is mended.
-    RaisedX(usize, i32),
-    RaisedY(usize, i32),
-    RaisedIndicator,
     /// Horizon PE: `touch.sound_on_silent`.
     TouchSoundOnSilent,
     /// Horizon PE: `touch.place_one_way`.

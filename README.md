@@ -125,11 +125,13 @@ game's sliders in Options > Music & Sounds set how loud the game is beside it. *
 silent** (top of Options > Music & Sounds) plays the game with the iPhone's silent switch on.
 
 **Raised** (Options > Controls > Touch > Raised) is the [Raised](https://github.com/yurisuika/Raised)
-mod's way of moving the HUD: groups of layers (hotbar, chat, action bar, boss bars, effects, ...),
-each with a position and an X and Y offset (as wide and as high as the screen, "OFF" at nothing), and
-the selection indicator setting. A group's name is renamed by tapping it, and the layers a mod adds
-are listed by mod, to move each on its own. It keeps its file, `raised.json`, in the mod's format.
-It works on phones, and the hotbar stays tappable where it is moved to. In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
+mod's way of moving the HUD, with the mod's own screens: a list of groups (**Edit**, **Rename**, **+**
+and **-** under it, and **...** for the settings), and for each group an editor with two lists of layers
+(hotbar, chat, action bar, boss bars, effects, ...; a mod's layers are listed by mod, with **<** and **>**
+to switch), a position button on each layer, and a Horizontal and a Vertical slider (as wide and as high as
+the screen, "OFF" at nothing). Tap a layer to move it between the lists. Under each window a line or two
+say what to do. It keeps its file, `raised.json`, in the mod's format, and **Reset Raised** on the Touch page
+puts the groups back as the mod has them. It works on phones, and the hotbar stays tappable where it is moved to. In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
 it, size it, fade it, and choose whether it shows in play or on screens.
 
 A controller, keyboard or mouse works as soon as you use it; the touch controls step aside.

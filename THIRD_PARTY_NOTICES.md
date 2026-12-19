@@ -430,13 +430,17 @@ THE SOFTWARE.
 
 ## Raised
 
-The Raised page in Options (`crates/horizon-client-render/src/raised.rs`, `game/interface/raised_hud.rs`) follows
-[Raised](https://github.com/yurisuika/Raised) by Yurisuika, which is under the GNU Lesser General Public License
-v3.0 or later: its groups of layers, their positions and offsets, the selection indicator setting, and its config
-file `raised.json`, so a file made for the mod works here. The code is Horizon PE's own Rust, written after reading
-the mod's source for what it does and what its file holds. None of the mod's Java is included, and it is not a
-translation of it. Raised's resource pack sprite `raised:hud/hotbar_selection` is read from a resource pack when
-there is one.
+The Raised page in Options (`crates/horizon-client-render/src/raised.rs`, `raised_screen.rs`,
+`game/interface/raised_hud.rs`) follows [Raised](https://github.com/yurisuika/Raised) by Yurisuika, which is under the
+GNU Lesser General Public License v3.0 or later: its groups of layers, their positions and offsets, the selection
+indicator setting, its screens (the groups, the editor, the settings and the Add, Rename and Remove windows, with
+their sizes, places and words), and its config file `raised.json`, so a file made for the mod works here. The code is
+Horizon PE's own Rust, written after reading the mod's source for what it does and what its file holds. None of the
+mod's Java is included, and it is not a translation of it. The mod's textures for those screens (its three window
+backgrounds, the arrows of its layer lists, the position glyphs and the layer icons, in
+`crates/horizon-client/assets/raised/`) are the mod's own PNG files, from its repository under the same license, and a
+resource pack's `raised:` textures of the same names are used instead when there is one. Raised's resource pack sprite
+`raised:hud/hotbar_selection` is read from a resource pack when there is one.
 
 ## Just Enough Items
 

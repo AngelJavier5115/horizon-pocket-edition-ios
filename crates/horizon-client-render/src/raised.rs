@@ -25,11 +25,6 @@ use std::sync::OnceLock;
 /// The config file's name, in the game's settings folder, as the mod's: Gson's pretty JSON.
 pub const FILE: &str = "raised.json";
 
-/// The most an offset slider goes to before the screen's size is known, in GUI pixels. (The mod's
-/// goes to the screen's width and height, as `options_ui` has them; a file may hold more, and it
-/// is used as it is.)
-pub const OFFSET_MOST: i32 = 256;
-
 /// An offset slider's value as the mod's reads it: "OFF" at nothing, else the pixels and their
 /// share of the slider's end, the screen's size (`options.raised.offset`).
 pub fn offset_text(value: i32, most: i32) -> String {
@@ -397,6 +392,32 @@ impl SelectionIndicator {
         let count = Self::ALL.len();
         Self::ALL[(at + if back { count - 1 } else { 1 }) % count]
     }
+    /// The mod's tooltip for the value (`options.raised.selection_indicator.<value>.tooltip`):
+    /// its name, then what it does.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            SelectionIndicator::Replace => {
+                "Selection Indicator: Replace\nFixes the hotbar selection indicator by replacing \
+                 the broken texture with the pre-1.20.2 texture."
+            }
+            SelectionIndicator::Patch => {
+                "Selection Indicator: Patch\nFixes the hotbar selection indicator by mirroring \
+                 the top of the texture over the missing bottom area."
+            }
+            SelectionIndicator::Auto => {
+                "Selection Indicator: Auto\nSelects the method of fixing the hotbar selection \
+                 indicator automatically, based on whether resource pack support is present or \
+                 not."
+            }
+            SelectionIndicator::None => {
+                "Selection Indicator: None\nThe hotbar selection indicator is not modified."
+            }
+        }
+    }
+    /// What the value does: the tooltip's second line.
+    pub fn description(self) -> &'static str {
+        self.tooltip().split_once('\n').map_or("", |(_, rest)| rest)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -495,6 +516,17 @@ impl Config {
         let name = self.free_name();
         self.groups.insert(name.clone(), Group::default());
         name
+    }
+
+    /// A new group with no layers and no offset, under `name`: false, and nothing made, for a
+    /// blank name or one another group has.
+    pub fn add_group_named(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || self.groups.contains_key(name) {
+            return false;
+        }
+        self.groups.insert(name.to_owned(), Group::default());
+        true
     }
 
     /// Takes a group away: its layers stand where they were before it moved them.
@@ -854,6 +886,29 @@ mod tests {
         assert!(!config.groups.contains_key("Group 2"));
         // The freed name is the next one made.
         assert_eq!(config.add_group(), "Group 2");
+    }
+
+    #[test]
+    fn a_group_is_added_by_name_and_the_indicators_have_the_mods_words() {
+        let mut config = Config::default();
+        assert!(config.add_group_named(" Mine "));
+        assert!(config.groups.contains_key("Mine"));
+        assert!(config.groups["Mine"].layers.is_empty());
+        assert_eq!(config.offset_at(1), Some(Offset::default()));
+        assert!(!config.add_group_named("Mine"), "taken");
+        assert!(!config.add_group_named("Default"), "taken");
+        assert!(!config.add_group_named("   "), "blank");
+        assert_eq!(config.names(), ["Default", "Mine"]);
+        for how in SelectionIndicator::ALL {
+            let first = format!("Selection Indicator: {}", how.name());
+            assert!(how.tooltip().starts_with(&first), "{how:?}");
+            assert!(!how.description().is_empty(), "{how:?}");
+            assert!(!how.description().contains('\n'), "{how:?}");
+        }
+        assert_eq!(
+            SelectionIndicator::None.description(),
+            "The hotbar selection indicator is not modified."
+        );
     }
 
     #[test]
