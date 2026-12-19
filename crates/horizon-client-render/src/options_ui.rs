@@ -12433,7 +12433,10 @@ mod tests {
         assert!(renamed.layers.contains_key(HOTBAR), "its layers go with it");
         assert!(!ui.text_focused());
         ui.layout(&s, size.0, size.1);
-        assert_eq!(ui.raised_name.value, "Mine", "the box shows the name it has");
+        assert_eq!(
+            ui.raised_name.value, "Mine",
+            "the box shows the name it has"
+        );
         // A name another group has, or none, is refused, and the box goes back to the name.
         press(&mut ui, &mut s, RaisedAct::AddGroup);
         assert_eq!(s.raised.names(), ["Group", "Mine"]);
