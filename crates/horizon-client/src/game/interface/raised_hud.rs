@@ -9,6 +9,17 @@
 use super::Game;
 use horizon_client::hud::{Blend, HudBatch};
 
+/// Where the HUD's own area stands while Raised's editor is open (`raised_place.rs`): the HUD lays
+/// itself out in the screen less its safe margins, and less of its height where the hotbar is
+/// drawn bigger.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::game) struct RaisedArea {
+    /// Its top left corner in the window's GUI pixels.
+    pub(in crate::game) origin: [f32; 2],
+    /// The size the layers lay out in.
+    pub(in crate::game) size: [f32; 2],
+}
+
 /// What is drawn between `begin` and `finish` is moved by `finish`.
 pub(super) struct HudShift {
     first_vertex: usize,
@@ -21,6 +32,20 @@ impl HudShift {
             first_vertex: batch.vertices.len(),
             first_blend: batch.blends.len(),
         }
+    }
+
+    /// The box of what was drawn since `begin`, before it is moved: x, y, width, height. None when
+    /// nothing was.
+    pub(super) fn bounds(&self, batch: &HudBatch) -> Option<[f32; 4]> {
+        let drawn = batch.vertices.get(self.first_vertex..)?;
+        let first = drawn.first()?;
+        let mut lo = first.pos;
+        let mut hi = first.pos;
+        for vertex in drawn {
+            lo = [lo[0].min(vertex.pos[0]), lo[1].min(vertex.pos[1])];
+            hi = [hi[0].max(vertex.pos[0]), hi[1].max(vertex.pos[1])];
+        }
+        Some([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]])
     }
 
     /// Moves what was drawn since `begin` by `shift` GUI pixels (x, y).
@@ -88,13 +113,48 @@ impl Game<'_> {
         draw: impl FnOnce(&mut Self, &mut HudBatch) -> R,
     ) -> R {
         let shift = self.raised_shift(id);
-        if shift == [0, 0] {
+        // While Raised's editor is open each layer's box is measured, moved or not.
+        let measuring = self.raised_recording();
+        if shift == [0, 0] && !measuring {
             return draw(self, batch);
         }
         let mark = HudShift::begin(batch);
         let drawn = draw(self, batch);
+        if measuring {
+            self.raised_note_box(id, mark.bounds(batch));
+        }
         mark.finish(batch, shift);
         drawn
+    }
+
+    /// Keeps what a layer drew this frame, before Raised moved it, joined to what the layer drew
+    /// of it already (the hotbar's layer is drawn by several of the game's).
+    fn raised_note_box(&mut self, id: &str, rect: Option<[f32; 4]>) {
+        let Some([x, y, w, h]) = rect else {
+            return;
+        };
+        match self.ui.raised_seen.iter_mut().find(|(seen, _)| seen == id) {
+            Some((_, seen)) => {
+                let (left, top) = (seen[0].min(x), seen[1].min(y));
+                let right = (seen[0] + seen[2]).max(x + w);
+                let bottom = (seen[1] + seen[3]).max(y + h);
+                *seen = [left, top, right - left, bottom - top];
+            }
+            None => self.ui.raised_seen.push((id.to_owned(), [x, y, w, h])),
+        }
+    }
+
+    /// A new frame of the HUD begins, in an area of `size` whose corner stands at `margins`: what
+    /// the editor measured last frame is forgotten.
+    pub(in crate::game) fn raised_note_area(&mut self, margins: [f32; 4], size: [f32; 2]) {
+        if !self.raised_recording() {
+            return;
+        }
+        self.ui.raised_seen.clear();
+        self.ui.raised_area = RaisedArea {
+            origin: [margins[0], margins[1]],
+            size,
+        };
     }
 
     /// Mends the hotbar's selection indicator: the square sprite (a pack's, else the mod's own)
@@ -181,5 +241,23 @@ mod tests {
         let before = batch.vertices[1].pos;
         HudShift::begin(&batch).finish(&mut batch, [0, 0]);
         assert_eq!(batch.vertices[1].pos, before);
+    }
+
+    #[test]
+    fn the_box_of_a_layer_is_what_it_drew_since_it_began_before_it_is_moved() {
+        let mut batch = HudBatch::scratch([800, 600]);
+        // Drawn before the layer: not in its box.
+        batch.vertices.push(vertex(500.0, 400.0));
+        let mark = HudShift::begin(&batch);
+        assert_eq!(mark.bounds(&batch), None, "nothing drawn yet");
+        batch.vertices.push(vertex(10.0, 20.0));
+        batch.vertices.push(vertex(40.0, 25.0));
+        batch.vertices.push(vertex(12.0, 50.0));
+        assert_eq!(mark.bounds(&batch), Some([10.0, 20.0, 30.0, 30.0]));
+        // Moving it afterwards does not change what was measured before.
+        let measured = mark.bounds(&batch);
+        mark.finish(&mut batch, [7, 7]);
+        assert_eq!(measured, Some([10.0, 20.0, 30.0, 30.0]));
+        assert_eq!(batch.vertices[1].pos, [17.0, 27.0]);
     }
 }

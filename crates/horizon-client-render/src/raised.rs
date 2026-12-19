@@ -116,6 +116,21 @@ impl Position {
             Position::BottomRight => "Bottom Right",
         }
     }
+    /// The position whose [`vector`](Position::vector) is the way given: where a layer is anchored
+    /// to go that way.
+    pub fn from_vector(vector: [i32; 2]) -> Position {
+        match vector.map(i32::signum) {
+            [0, 0] => Position::None,
+            [1, 0] => Position::Left,
+            [-1, 0] => Position::Right,
+            [0, 1] => Position::Top,
+            [0, -1] => Position::Bottom,
+            [1, 1] => Position::TopLeft,
+            [-1, 1] => Position::TopRight,
+            [1, -1] => Position::BottomLeft,
+            _ => Position::BottomRight,
+        }
+    }
     /// The next one in the cycle (the one before with `back`).
     pub fn cycle(self, back: bool) -> Position {
         let at = Self::ALL.iter().position(|p| *p == self).unwrap_or(0);
@@ -612,6 +627,151 @@ impl Config {
             .collect()
     }
 
+    /// The first group, by name, that holds layer `id`: the one that moves when the layer is dragged
+    /// on the screen.
+    pub fn holder(&self, id: &str) -> Option<&str> {
+        self.groups
+            .iter()
+            .find(|(_, group)| group.layers.contains_key(id))
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// `base`, or `base 2`, `base 3`, ... : a name no group has.
+    fn free_name_like(&self, base: &str) -> String {
+        if !self.groups.contains_key(base) {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|n| format!("{base} {n}"))
+            .find(|name| !self.groups.contains_key(name))
+            .unwrap_or_default()
+    }
+
+    /// The layers that go with layer `id` along `axis` (0 is x, 1 is y) when it is dragged: the
+    /// ones of its group that stand the same way on it, itself too. A layer that no group holds
+    /// goes alone. So does one that is taken out of a group to be moved, which is what one does
+    /// that stands still on this axis in a group whose offset others use.
+    pub fn moves_with(&self, id: &str, axis: usize) -> Vec<String> {
+        let alone = vec![id.to_owned()];
+        let Some(group) = self.holder(id).and_then(|name| self.groups.get(name)) else {
+            return alone;
+        };
+        let way = |layer: &Layer| layer.position.vector()[axis];
+        let own = way(&group.layers[id]);
+        if own == 0 && self.shared_offset(id, axis) {
+            return alone;
+        }
+        group
+            .layers
+            .iter()
+            .filter(|(other, layer)| other.as_str() == id || way(*layer) == own)
+            .map(|(other, _)| other.clone())
+            .collect()
+    }
+
+    /// Whether layer `id` stands still on `axis` in a group whose offset along it others use (even
+    /// one that is nothing now): it cannot be moved there without moving them.
+    fn shared_offset(&self, id: &str, axis: usize) -> bool {
+        let Some(group) = self.holder(id).and_then(|name| self.groups.get(name)) else {
+            return false;
+        };
+        group.layers[id].position.vector()[axis] == 0
+            && group
+                .layers
+                .iter()
+                .any(|(other, layer)| other != id && layer.position.vector()[axis] != 0)
+    }
+
+    /// This config with layer `id` moved `delta` more GUI pixels (x to the right, y down), as a
+    /// finger dragging it on the screen moves it: its group's offset grows or shrinks, and where
+    /// it has to go the other way from its edge the position of the layers that went its way
+    /// turns (the offset is never below nothing: a layer anchored to the bottom goes up by a
+    /// positive y, and down by crossing over to the top). A layer no group holds gets a group of
+    /// its own, named for it. A layer that stands still on an axis in a group whose offset others
+    /// use is taken out into a group of its own before it moves there. The layers of the group
+    /// that go the same way go along ([`Config::moves_with`]).
+    ///
+    /// Taken from the config as it was when the finger landed, with how far it has gone since, so
+    /// the finger can go back to where it was and the layers are back as they were.
+    pub fn placed(&self, id: &str, delta: [i32; 2]) -> Config {
+        let mut config = self.clone();
+        if delta == [0, 0] {
+            return config;
+        }
+        let mut name = match self.holder(id) {
+            Some(name) => name.to_owned(),
+            None => {
+                let name = config.free_name_like(&layer_name(id));
+                let layers = BTreeMap::from([(id.to_owned(), Layer::default())]);
+                config.groups.insert(
+                    name.clone(),
+                    Group {
+                        offset: Offset::default(),
+                        layers,
+                    },
+                );
+                name
+            }
+        };
+        // Taken out of a group that others use along an axis it is to move on: it keeps where it
+        // is, and has the group's offset on the axes it moves by.
+        let split = [0usize, 1]
+            .into_iter()
+            .any(|axis| delta[axis] != 0 && config.shared_offset(id, axis));
+        if split {
+            let own_name = config.free_name_like(&layer_name(id));
+            if let Some(group) = config.groups.get_mut(&name)
+                && let Some(own) = group.layers.remove(id)
+            {
+                let way = own.position.vector();
+                let keeps = |axis: usize, offset: i32| if way[axis] != 0 { offset } else { 0 };
+                let offset = Offset {
+                    x: keeps(0, group.offset.x),
+                    y: keeps(1, group.offset.y),
+                };
+                config.groups.insert(
+                    own_name.clone(),
+                    Group {
+                        offset,
+                        layers: BTreeMap::from([(id.to_owned(), own)]),
+                    },
+                );
+                name = own_name;
+            }
+        }
+        if let Some(group) = config.groups.get_mut(&name)
+            && let Some(own) = group.layers.get(id).copied()
+        {
+            let was = own.position.vector();
+            let mut offset = [group.offset.x, group.offset.y];
+            for axis in [0usize, 1] {
+                if delta[axis] == 0 {
+                    continue;
+                }
+                let want = offset[axis]
+                    .saturating_mul(was[axis])
+                    .saturating_add(delta[axis]);
+                let way = want.signum();
+                if way != 0 && way != was[axis] {
+                    // It goes the other way from its edge now: so do the layers that went its way.
+                    for layer in group.layers.values_mut() {
+                        let mut vector = layer.position.vector();
+                        if vector[axis] == was[axis] {
+                            vector[axis] = way;
+                            layer.position = Position::from_vector(vector);
+                        }
+                    }
+                }
+                offset[axis] = want.saturating_abs();
+            }
+            group.offset = Offset {
+                x: offset[0],
+                y: offset[1],
+            };
+        }
+        config
+    }
+
     /// Whether any group holds layer `id`.
     pub fn holds(&self, id: &str) -> bool {
         self.groups
@@ -738,6 +898,48 @@ pub const SQUARE_SPRITE_KEY: &str = "raised:gui/sprites/hud/hotbar_selection";
 /// The mod's own square indicator, bundled (`raised_screen::SPRITES`): what Replace draws when no
 /// pack has brought one.
 pub const SQUARE_DEFAULT_KEY: &str = "raised:gui/sprites/hud/hotbar_selection_default";
+
+/// A box on the screen, in GUI pixels: x, y, width, height.
+pub type Rect = [f32; 4];
+
+/// The layers of the game that can be put where the player wants them by dragging them on the
+/// screen (not the mods' layers, which have no size the game knows).
+pub const PLACEABLE: [&str; 11] = [
+    HOTBAR,
+    ACTION_BAR,
+    CHAT,
+    CHAT_INPUT,
+    BOSSBAR,
+    SCOREBOARD,
+    EFFECTS,
+    PLAYER_LIST,
+    TITLES,
+    CLOSED_CAPTIONS,
+    TOASTS,
+];
+
+/// Where layer `id` stands on a `width` by `height` GUI pixel screen before Raised moves it, as
+/// near as the game lays it out when it has something to show: the box to drag while it shows
+/// nothing, such as a chat without a message. The layers that are drawn have their own box, the
+/// measure of what they drew.
+pub fn stand_in(id: &str, width: f32, height: f32) -> Option<Rect> {
+    let (w, h) = (width, height);
+    let middle = |box_width: f32| ((w - box_width) / 2.0).floor();
+    Some(match id {
+        HOTBAR => [middle(182.0), h - 22.0, 182.0, 22.0],
+        ACTION_BAR => [middle(120.0), h - 72.0, 120.0, 12.0],
+        CHAT => [0.0, h - 40.0 - 63.0, 320.0, 63.0],
+        CHAT_INPUT => [2.0, h - 14.0, w - 4.0, 12.0],
+        BOSSBAR => [middle(182.0), 12.0, 182.0, 19.0],
+        SCOREBOARD => [w - 3.0 - 90.0, (h / 2.0 - 40.0).floor(), 90.0, 70.0],
+        EFFECTS => [w - 25.0, 1.0, 24.0, 24.0],
+        PLAYER_LIST => [middle(200.0), 10.0, 200.0, 80.0],
+        TITLES => [middle(160.0), (h / 2.0 - 38.0).floor(), 160.0, 40.0],
+        CLOSED_CAPTIONS => [w - 120.0, h - 56.0, 118.0, 24.0],
+        TOASTS => [w - 160.0, 0.0, 160.0, 32.0],
+        _ => return None,
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -1147,5 +1349,178 @@ mod tests {
             panic!("a blit");
         };
         assert_eq!((&**texture, *h), (SQUARE_DEFAULT_KEY, 24));
+    }
+    /// A config of one group, "Mix", that holds the hotbar standing still along x and the chat
+    /// going in from the left, by one offset.
+    fn mixed() -> Config {
+        let layers = BTreeMap::from([
+            (
+                HOTBAR.to_owned(),
+                Layer {
+                    position: Position::Bottom,
+                },
+            ),
+            (
+                CHAT.to_owned(),
+                Layer {
+                    position: Position::BottomLeft,
+                },
+            ),
+        ]);
+        Config {
+            groups: BTreeMap::from([(
+                "Mix".to_owned(),
+                Group {
+                    offset: Offset { x: 5, y: 3 },
+                    layers,
+                },
+            )]),
+            settings: Settings::default(),
+        }
+    }
+
+    #[test]
+    fn a_position_is_made_from_the_way_it_moves() {
+        for position in Position::ALL {
+            assert_eq!(Position::from_vector(position.vector()), position);
+        }
+    }
+
+    #[test]
+    fn a_layer_dragged_goes_as_far_as_the_finger_and_takes_its_group_along() {
+        let start = Config::default();
+        let moved = start.placed(HOTBAR, [10, -5]);
+        assert_eq!(moved.shift(HOTBAR), [10, -7]);
+        assert_eq!(moved.shift(ACTION_BAR), [10, -7], "it is in the group");
+        let group = &moved.groups["Default"];
+        assert_eq!(group.offset, Offset { x: 10, y: 7 });
+        assert_eq!(group.layers[HOTBAR].position, Position::BottomLeft);
+        assert_eq!(group.layers[ACTION_BAR].position, Position::BottomLeft);
+        // The finger goes back: the layers are where they were.
+        let back = moved.placed(HOTBAR, [-10, 5]);
+        assert_eq!(back.shift(HOTBAR), [0, -2]);
+        assert_eq!(back.shift(ACTION_BAR), [0, -2]);
+        // No move is no change.
+        assert_eq!(start.placed(HOTBAR, [0, 0]), start);
+    }
+
+    #[test]
+    fn dragging_across_the_edge_turns_the_position() {
+        let start = Config::default();
+        // Down past where it stands, a hotbar that was lifted two pixels: it hangs from the top.
+        let down = start.placed(HOTBAR, [0, 5]);
+        assert_eq!(down.shift(HOTBAR), [0, 3]);
+        assert_eq!(
+            down.groups["Default"].layers[HOTBAR].position,
+            Position::Top
+        );
+        assert_eq!(
+            down.groups["Default"].layers[ACTION_BAR].position,
+            Position::Top
+        );
+        // To the left: it goes in from the right edge.
+        let left = start.placed(HOTBAR, [-20, 0]);
+        assert_eq!(left.shift(HOTBAR), [-20, -2]);
+        assert_eq!(
+            left.groups["Default"].layers[ACTION_BAR].position,
+            Position::BottomRight
+        );
+    }
+
+    #[test]
+    fn a_layer_no_group_holds_gets_one_named_for_it() {
+        let start = Config::default();
+        let moved = start.placed(CHAT, [12, -8]);
+        assert_eq!(moved.shift(CHAT), [12, -8]);
+        assert_eq!(moved.shift(HOTBAR), [0, -2], "the others stand");
+        let group = &moved.groups["Chat"];
+        assert_eq!(group.layers.keys().collect::<Vec<_>>(), [CHAT]);
+        assert_eq!(group.layers[CHAT].position, Position::BottomLeft);
+        // The name is the layer's, or the next one free.
+        let mut taken = Config::default();
+        assert!(taken.add_group_named("Chat"));
+        let moved = taken.placed(CHAT, [1, 0]);
+        assert!(moved.groups["Chat 2"].layers.contains_key(CHAT));
+        assert_eq!(moved.shift(CHAT), [1, 0]);
+    }
+
+    #[test]
+    fn a_layer_standing_still_where_the_others_go_leaves_their_group_to_move() {
+        let start = mixed();
+        assert_eq!(start.moves_with(HOTBAR, 0), [HOTBAR]);
+        assert_eq!(start.moves_with(HOTBAR, 1), [CHAT, HOTBAR]);
+        let moved = start.placed(HOTBAR, [4, 0]);
+        assert_eq!(moved.shift(HOTBAR), [4, -3]);
+        assert_eq!(moved.shift(CHAT), [5, -3], "the chat did not move");
+        assert_eq!(moved.groups["Mix"].layers.len(), 1);
+        assert!(moved.groups["Hotbar"].layers.contains_key(HOTBAR));
+        // Up and down it goes with the chat: the group's y is theirs both.
+        let up = start.placed(HOTBAR, [0, -2]);
+        assert_eq!(up.shift(HOTBAR), [0, -5]);
+        assert_eq!(up.shift(CHAT), [5, -5]);
+        assert_eq!(up.groups.len(), 1);
+    }
+
+    #[test]
+    fn a_drag_moves_a_layer_by_the_finger_and_its_group_by_as_much() {
+        let none = Config {
+            groups: BTreeMap::new(),
+            settings: Settings::default(),
+        };
+        // A group whose offset is nothing across, with layers that go that way.
+        let mut quiet = mixed();
+        quiet.groups.get_mut("Mix").unwrap().offset = Offset { x: 0, y: 3 };
+        for config in [Config::default(), mixed(), quiet, none] {
+            for id in PLACEABLE {
+                for delta in [[5, 0], [0, -7], [-9, 4], [30, 30], [-1, -1], [-60, 80]] {
+                    let moved = config.placed(id, delta);
+                    let [x, y] = config.shift(id);
+                    assert_eq!(
+                        moved.shift(id),
+                        [x + delta[0], y + delta[1]],
+                        "{id} {delta:?}"
+                    );
+                    // What goes with it along an axis goes as far, and nothing else moves there.
+                    for axis in 0..2 {
+                        let with = config.moves_with(id, axis);
+                        for other in PLACEABLE {
+                            let was = config.shift(other)[axis];
+                            let now = moved.shift(other)[axis];
+                            if with.iter().any(|go| go == other) {
+                                assert_eq!(
+                                    now,
+                                    was + delta[axis],
+                                    "{other} goes with {id} on {axis}"
+                                );
+                            } else {
+                                assert_eq!(now, was, "{other} stays when {id} goes on {axis}");
+                            }
+                        }
+                    }
+                    // Dragged on, from where it is now, it is as far again.
+                    let again = moved.placed(id, delta);
+                    assert_eq!(
+                        again.shift(id),
+                        [x + 2 * delta[0], y + 2 * delta[1]],
+                        "{id} {delta:?} twice"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_layer_has_a_stand_in_on_the_screen() {
+        for (w, h) in [(427.0, 240.0), (320.0, 180.0), (569.0, 262.0)] {
+            for id in PLACEABLE {
+                let [x, y, bw, bh] = stand_in(id, w, h).expect(id);
+                assert!(bw > 0.0 && bh > 0.0, "{id}");
+                assert!(
+                    x >= 0.0 && y >= 0.0 && x + bw <= w + 0.5 && y + bh <= h + 0.5,
+                    "{id} on {w}x{h}"
+                );
+            }
+        }
+        assert_eq!(stand_in(UNKNOWN, 400.0, 225.0), None);
     }
 }

@@ -290,6 +290,10 @@ pub struct UiState {
     pub chat_draft_shown: bool,
     /// When the chat screen opened (its input took the focus: the cursor blink).
     pub chat_opened: Option<std::time::Instant>,
+    /// What each layer of the HUD drew this frame, as a box before Raised moved it, while Raised's
+    /// editor is open (`raised_hud.rs`), and the area the HUD lays out in.
+    pub(in crate::game) raised_seen: Vec<(String, [f32; 4])>,
+    pub(in crate::game) raised_area: super::raised_hud::RaisedArea,
     /// The chat screen is `InBedChatScreen`: the sleeper's, with a Leave Bed button.
     pub in_bed_chat: bool,
     pub registries: Registries,

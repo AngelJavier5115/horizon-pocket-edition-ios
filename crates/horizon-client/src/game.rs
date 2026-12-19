@@ -5132,6 +5132,8 @@ impl Game<'_> {
         let hotbar_lift = hud_room::hotbar_lift(hotbar_zoom);
         batch.height -= hotbar_lift;
         let (w, h) = (batch.width, batch.height);
+        // Horizon PE: Raised's editor measures what each layer draws in this area.
+        self.raised_note_area(margins, [w, h]);
         let (wi, hi) = (w as i32, h as i32);
         self.ui.room = self.hud_room(w, h, show_hud);
         if show_hud {

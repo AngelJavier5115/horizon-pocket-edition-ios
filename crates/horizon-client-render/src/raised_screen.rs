@@ -1,7 +1,8 @@
 //! Raised's screens, as the mod draws them (`client/gui/screens` in `yurisuika/Raised`): the list
-//! of groups, the editor of one group (its layers, where each one sits, the group's two offsets),
-//! the settings, and the small windows that add, rename and remove a group. `raised.rs` holds
-//! what they edit.
+//! of groups, the editor of one group (its layers, where each one sits), the settings, and the
+//! small windows that add, rename and remove a group. `raised.rs` holds what they edit. Where the
+//! mod has two sliders for the group's offsets there is one button, Move On Screen, which has the
+//! game open the drag editor over the world (`game/interface/raised_place.rs`).
 //!
 //! The sizes, the places, the textures and the words are the mod's, so what its players know
 //! works here. A finger needs two things the mod's mouse does not, and they are the only
@@ -175,8 +176,8 @@ pub enum Click {
     Pressed,
     /// A button or a row that changed the config: it clicks, and the config is saved.
     Changed,
-    /// A slider moved: the config is saved; the click sounds when the finger lifts.
-    Dragged,
+    /// Move On Screen: the options open Raised's editor over the game, where the layers are dragged.
+    Place,
     /// The cross of the groups' screen: the page closes.
     Done,
 }
@@ -186,12 +187,6 @@ enum List {
     Groups,
     Selected,
     Available,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Axis {
-    X,
-    Y,
 }
 
 /// Raised's screens and what is picked on them.
@@ -210,8 +205,8 @@ pub struct RaisedScreen {
     picked: Option<String>,
     /// The row picked in the available layers' list.
     picked_available: Option<String>,
-    /// The offset slider a finger is on.
-    slider: Option<Axis>,
+    /// Whether a world is open: the layers are dragged on its HUD.
+    in_world: bool,
     /// The groups' list brings the picked group into view the next time it is drawn.
     reveal: bool,
     /// How much of the screen's bottom, in GUI pixels, the phone's keyboard covers: the name
@@ -277,8 +272,8 @@ pub(crate) struct Edit {
     pub(crate) next: Rect,
     pub(crate) selected: Rect,
     pub(crate) available: Rect,
-    pub(crate) x: Rect,
-    pub(crate) y: Rect,
+    /// Move On Screen, where the mod has its two sliders.
+    pub(crate) place: Rect,
 }
 
 pub(crate) fn edit(size: (f32, f32)) -> Edit {
@@ -298,8 +293,7 @@ pub(crate) fn edit(size: (f32, f32)) -> Edit {
         next: [right + w - ROW, top, ROW, ROW],
         selected: list(left),
         available: list(right),
-        x: [left, slider, w, ROW],
-        y: [right, slider, w, ROW],
+        place: [left, slider, 2.0 * w + 6.0, ROW],
     }
 }
 
@@ -347,15 +341,6 @@ pub(crate) fn popup(size: (f32, f32), view: View, keyboard: f32) -> Popup {
 /// A list's entries are as wide as it is, less a scrollbar's width when it scrolls.
 fn entry_width(list: Rect, content: f32) -> f32 {
     list[2] - if content > list[3] { BAR } else { 0.0 }
-}
-
-/// The most an offset goes to: the screen's width or height in GUI pixels.
-fn most(size: (f32, f32), axis: Axis) -> i32 {
-    let side = match axis {
-        Axis::X => size.0,
-        Axis::Y => size.1,
-    };
-    (side.ceil() as i32).max(1)
 }
 
 /// `Parse.parsePath`: dashes and underscores read as spaces, and each word starts with a capital.
@@ -647,12 +632,16 @@ impl RaisedScreen {
         }
     }
 
-    /// The finger lifted: no slider or scrollbar is held. Whether a slider was.
-    pub fn release(&mut self) -> bool {
+    /// The finger lifted: no scrollbar is held.
+    pub fn release(&mut self) {
         self.groups.release();
         self.selected.release();
         self.available.release();
-        self.slider.take().is_some()
+    }
+
+    /// Whether a world is open, where the layers can be dragged on the HUD.
+    pub fn set_world(&mut self, in_world: bool) {
+        self.in_world = in_world;
     }
 
     /// The mouse wheel, or a finger's drag, over the list under `cursor`.
@@ -690,14 +679,6 @@ impl RaisedScreen {
             let content = self.count(config, list) as f32 * ENTRY;
             inside(rect, cursor) && cursor.0 < rect[0] + entry_width(rect, content)
         })
-    }
-
-    /// Whether `cursor` is on one of the editor's sliders (`OptionsUi::list_slider_at`).
-    pub fn slider_at(&self, size: (f32, f32), cursor: (f32, f32)) -> bool {
-        self.view == View::Edit && {
-            let g = edit(size);
-            inside(g.x, cursor) || inside(g.y, cursor)
-        }
     }
 
     /// The row of a list under a press, after a press on a scrollbar has held it.
@@ -750,11 +731,6 @@ impl RaisedScreen {
     }
 
     fn drag(&mut self, config: &mut Config, at: (f32, f32), size: (f32, f32)) -> Click {
-        if let Some(axis) = self.slider {
-            let g = edit(size);
-            let rect = if axis == Axis::X { g.x } else { g.y };
-            return self.set_offset(config, axis, rect, at.0, size);
-        }
         for (list, rect) in self.lists(size) {
             let content = self.count(config, list) as f32 * ENTRY;
             let scroll = self.scroll_mut(list);
@@ -763,34 +739,6 @@ impl RaisedScreen {
             }
         }
         Click::Nothing
-    }
-
-    fn set_offset(
-        &mut self,
-        config: &mut Config,
-        axis: Axis,
-        rect: Rect,
-        x: f32,
-        size: (f32, f32),
-    ) -> Click {
-        let Some(group) = self.group.clone() else {
-            return Click::Nothing;
-        };
-        let most = most(size, axis);
-        let value = (ui::slider_value(rect[0], rect[2], x) * most as f32).round() as i32;
-        let value = value.clamp(0, most);
-        let now = config.groups.get(&group).map_or(0, |group| match axis {
-            Axis::X => group.offset.x,
-            Axis::Y => group.offset.y,
-        });
-        if value == now {
-            return Click::Nothing;
-        }
-        match axis {
-            Axis::X => config.set_offset(&group, Some(value), None),
-            Axis::Y => config.set_offset(&group, None, Some(value)),
-        }
-        Click::Dragged
     }
 
     fn press_select(
@@ -892,11 +840,12 @@ impl RaisedScreen {
             }
         }
         let g = edit(size);
-        for (axis, rect) in [(Axis::X, g.x), (Axis::Y, g.y)] {
-            if inside(rect, at) {
-                self.slider = Some(axis);
-                return self.set_offset(config, axis, rect, at.0, size);
-            }
+        if inside(g.place, at) {
+            return if self.in_world {
+                Click::Place
+            } else {
+                Click::Nothing
+            };
         }
         if inside(g.back, at) {
             self.view = View::Select;
@@ -1015,9 +964,13 @@ impl RaisedScreen {
                 &["Tap Edit to choose what this group moves."]
             }
             View::Select => &["Tap a group to pick it, or + to make a new one."],
+            View::Edit if self.in_world => &[
+                "Tap a layer's picture to move it to the other list.",
+                "Arrow: the edge it sits at. Move On Screen: drag the layers.",
+            ],
             View::Edit => &[
                 "Tap a layer's picture to move it to the other list.",
-                "Arrow: the edge it sits at. Sliders: how far it moves.",
+                "Arrow: the edge it sits at. Move On Screen needs a world.",
             ],
             View::Add => &["Tap the box, type a name for the new group, then tap Confirm."],
             View::Rename => &["Tap the box, type the new name, then tap Confirm."],
@@ -1397,51 +1350,25 @@ impl RaisedScreen {
             );
         }
 
-        // The offsets: the group's, each as far as the screen goes.
-        let offset = config
-            .groups
-            .get(&group)
-            .map_or(raised::Offset::default(), |group| group.offset);
-        for (axis, rect, name, says, side) in [
-            (
-                Axis::X,
-                g.x,
-                "Horizontal",
-                "X-Axis Offset",
-                "Limited to the scaled screen width.",
-            ),
-            (
-                Axis::Y,
-                g.y,
-                "Vertical",
-                "Y-Axis Offset",
-                "Limited to the scaled screen height.",
-            ),
-        ] {
-            let most = most(size, axis);
-            let value = match axis {
-                Axis::X => offset.x,
-                Axis::Y => offset.y,
-            }
-            .clamp(0, most);
-            let hover = ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
-            ui::slider_ext(
-                batch,
-                atlas,
-                rect[0],
-                rect[1],
-                rect[2],
-                &t(format!("{name}: {}", raised::offset_text(value, most))),
-                value as f32 / most as f32,
-                hover,
-                false,
-                false,
-                true,
-                self.slider == Some(axis),
-            );
-            if hover {
-                tip = Some(vec![t(format!("{says}: {value}px")), t(side)]);
-            }
+        // Where the mod has its two sliders: the layers are dragged on the screen instead, over the
+        // HUD, so a phone's finger can put them where they are wanted.
+        let hover = button(
+            batch,
+            atlas,
+            g.place,
+            "Move On Screen",
+            self.in_world,
+            cursor,
+        );
+        if hover {
+            tip = Some(vec![
+                t("Move On Screen"),
+                t(if self.in_world {
+                    "Drag the layers where you want them, on the HUD."
+                } else {
+                    "Open a world first: the layers are dragged on its HUD."
+                }),
+            ]);
         }
         tip
     }
@@ -1594,8 +1521,7 @@ mod tests {
         assert_eq!(g.right, [216.0, 7.0, 150.0, 226.0]);
         assert_eq!(g.selected, [61.0, 30.0, 148.0, 180.0]);
         assert_eq!(g.available, [217.0, 30.0, 148.0, 180.0]);
-        assert_eq!(g.x, [60.0, 213.0, 150.0, 20.0]);
-        assert_eq!(g.y, [216.0, 213.0, 150.0, 20.0]);
+        assert_eq!(g.place, [60.0, 213.0, 306.0, 20.0]);
         let g = popup((427.0, 240.0), View::Add, 0.0);
         assert_eq!(g.input, [138.0, 121.0, 100.0, 20.0]);
         assert_eq!(g.main, [240.0, 121.0, 48.0, 20.0]);
@@ -1750,8 +1676,8 @@ mod tests {
         assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
     }
 
-    /// The editor: layers move by a tap on their row, their position by the arrow button, the
-    /// two offsets by their sliders, as far as the screen goes.
+    /// The editor: layers move by a tap on their row, their position by the arrow button, and
+    /// Move On Screen (where the mod has its sliders) opens the drag editor over a world.
     #[test]
     fn the_editor_moves_layers_positions_and_offsets() {
         let mut f = Fixture::new();
@@ -1822,29 +1748,11 @@ mod tests {
         assert_eq!(f.press([held[0], held[1], ENTRY, ENTRY]), Click::Changed);
         assert!(!f.config.groups["Default"].layers.contains_key(CHAT));
         assert_eq!(f.screen.picked, None);
-        // The sliders go from nothing to the screen's width and height.
-        let at = |rect: Rect, unit: f32| (rect[0] + 4.0 + unit * (rect[2] - 8.0), rect[1] + 10.0);
-        let drag = |f: &mut Fixture, rect: Rect, unit: f32, down: bool| {
-            f.screen.click(
-                &mut f.config,
-                &f.atlas,
-                &mut f.field,
-                at(rect, unit),
-                SIZE,
-                !down,
-            )
-        };
-        assert_eq!(drag(&mut f, g.x, 0.5, true), Click::Dragged);
-        assert_eq!(f.config.offset_at(0).unwrap().x, 300, "half of 600");
-        assert_eq!(drag(&mut f, g.x, 1.0, false), Click::Dragged);
-        assert_eq!(f.config.offset_at(0).unwrap().x, 600);
-        assert_eq!(drag(&mut f, g.x, 1.0, false), Click::Nothing, "no change");
-        assert_eq!(drag(&mut f, g.x, 0.0, false), Click::Dragged);
-        assert_eq!(f.config.offset_at(0).unwrap().x, 0);
-        assert!(f.screen.release(), "a slider was held");
-        assert_eq!(drag(&mut f, g.y, 1.0, true), Click::Dragged);
-        assert_eq!(f.config.offset_at(0).unwrap().y, 270);
-        f.screen.release();
+        // Move On Screen is where the mod has its sliders: with a world open it asks the game for
+        // the drag editor, and without one it does nothing.
+        assert_eq!(f.press(g.place), Click::Nothing, "no world");
+        f.screen.set_world(true);
+        assert_eq!(f.press(g.place), Click::Place);
         // Back to the groups.
         assert_eq!(f.press(g.back), Click::Pressed);
         assert_eq!(f.screen.view(), View::Select);
@@ -1923,7 +1831,8 @@ mod tests {
         f.press(g.edit);
         f.config.groups.clear();
         let g = edit(SIZE);
-        assert_eq!(f.press(g.x), Click::Nothing);
+        f.screen.set_world(true);
+        assert_eq!(f.press(g.place), Click::Nothing);
         assert_eq!(f.screen.view(), View::Select);
         assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
     }

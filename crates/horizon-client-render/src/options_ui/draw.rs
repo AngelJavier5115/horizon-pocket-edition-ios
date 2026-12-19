@@ -185,6 +185,7 @@ impl OptionsUi {
                 self.pad_glyphs,
             )),
             FrameDraw::Raised => {
+                self.raised.set_world(self.in_world);
                 let tip = self
                     .raised
                     .draw(&s.raised, batch, atlas, &mut self.raised_name, cursor);

@@ -1410,6 +1410,11 @@ impl Game<'_> {
     /// Whether a finger landing at window pixel `p` is on a scrollbar's track, which it should
     /// drag like a held mouse instead of scrolling the list.
     pub(super) fn on_scrollbar(&self, p: [f32; 2]) -> bool {
+        // The HUD editor's boxes (the PvP widgets', Raised's layers') follow a finger whichever way
+        // it goes: a drag on one is the whole of what the finger does there.
+        if self.screen == Screen::HudEditor {
+            return true;
+        }
         let batch = self.interface_batch(self.touch_size());
         let (x, y) = self.interface_point(p, batch.scale);
         // A custom button's canvas: a finger paints, it doesn't scroll.

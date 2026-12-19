@@ -2281,6 +2281,8 @@ pub(crate) enum Act {
     /// Raised's groups and layers as the mod has them when it is first installed (the Touch
     /// page's Reset; the mod's own screens have none).
     RaisedReset,
+    /// The Touch page's Move On Screen: Raised's editor over the game (`Event::RaisedPlace`).
+    RaisedPlace,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum WKind {
@@ -2507,6 +2509,9 @@ pub enum Event {
     Credits,
     /// PvP & HUD's Edit HUD: open the HUD editor over the game.
     HudEditor,
+    /// The Touch page's (and Raised's editor's) Move On Screen: open Raised's editor over the game,
+    /// where the HUD's layers are dragged.
+    RaisedPlace,
     /// Copy how an agent connects (the AI Agent page).
     CopyAgentDetails,
     /// The AI Agent page's recording button: start or stop.
@@ -5014,15 +5019,30 @@ impl OptionsUi {
                 ]));
                 // Horizon PE: Raised, the mod: where the HUD's layers stand (`raised.rs`).
                 rows.push(Row::Header("Move the HUD"));
+                // Dragging needs the HUD on the screen: only from a world.
+                let place = button(
+                    0.,
+                    0.,
+                    150.,
+                    Text::literal("Move On Screen"),
+                    Act::RaisedPlace,
+                );
                 rows.push(Row::Buttons(
-                    button(
+                    if self.in_world {
+                        place
+                    } else {
+                        inactive(place)
+                    },
+                    Some(button(
                         0.,
                         0.,
                         150.,
-                        Text::literal("Raised..."),
+                        Text::literal("Raised Groups..."),
                         Act::Push(Page::Raised),
-                    ),
-                    Some(button(
+                    )),
+                ));
+                rows.push(Row::Buttons(
+                    button(
                         0.,
                         0.,
                         150.,
@@ -5032,12 +5052,13 @@ impl OptionsUi {
                             "Reset Raised"
                         }),
                         Act::RaisedReset,
-                    )),
+                    ),
+                    None,
                 ));
                 rows.push(Row::Body(
-                    "Raised moves the hotbar, chat and the rest of the HUD, by groups, with the \
-                     Raised mod's own screens. Reset puts its groups back as the mod has them; it \
-                     asks for a second tap first."
+                    "Move On Screen: drag the hotbar, chat and the rest of the HUD to where you \
+                     want them (in a world). Raised Groups: the Raised mod's own screens. Reset \
+                     puts everything back as the mod has it; it asks for a second tap first."
                         .into(),
                     false,
                 ));
@@ -5369,8 +5390,8 @@ impl OptionsUi {
             Click::Nothing => Vec::new(),
             Click::Pressed => vec![Event::ButtonClick],
             Click::Changed => vec![Event::ButtonClick, Event::Changed],
-            // A slider's click sounds when the finger lifts.
-            Click::Dragged => vec![Event::Changed],
+            // Move On Screen: the game opens Raised's editor over the world.
+            Click::Place => vec![Event::ButtonClick, Event::RaisedPlace],
             Click::Done => {
                 let mut events = vec![Event::ButtonClick];
                 events.extend(self.back(s));
@@ -5598,6 +5619,7 @@ impl OptionsUi {
             if right {
                 return Vec::new();
             }
+            self.raised.set_world(self.in_world);
             let click = self.raised.click(
                 &mut s.raised,
                 atlas,
@@ -5927,6 +5949,7 @@ impl OptionsUi {
                             events.push(Event::Changed);
                         }
                         Act::RaisedReset => events.extend(self.raised_reset(s)),
+                        Act::RaisedPlace => events.push(Event::RaisedPlace),
                         Act::Key(name) => self.selected_key = Some(*name),
                         Act::KeyboardProfile => {
                             s.keypad.enabled ^= true;
@@ -6183,11 +6206,11 @@ impl OptionsUi {
         // AbstractSliderButton suppresses the press sound and plays once on
         // release, even if the pointer has left the widget or its value stayed.
         let slider = self.dragging.take().is_some();
-        let raised_slider = self.raised.release();
+        self.raised.release();
         let shell_slider = self.shell_mut().and_then(|shell| shell.release());
         let calibration_slider = self.calibration.as_mut().is_some_and(|c| c.release());
         let split_drop = self.split_setup.release();
-        if slider || raised_slider || shell_slider.is_some() || calibration_slider {
+        if slider || shell_slider.is_some() || calibration_slider {
             let mut events = vec![Event::ButtonClick, Event::Changed];
             // What the screen does once a drag ends: a shader pack's option is saved, and the
             // pack rebuilt, once per drag.
@@ -6450,9 +6473,6 @@ impl OptionsUi {
         }
         if let Some(shell) = self.shell_mut() {
             return shell.slider_at(s, size, cursor);
-        }
-        if self.page() == Page::Raised {
-            return self.raised.slider_at(size, cursor);
         }
         // The pages with drags of their own, as `list_button_at` leaves them.
         if matches!(
@@ -7385,6 +7405,7 @@ impl OptionsUi {
                             events.push(Event::Changed);
                         }
                         Act::RaisedReset => events.extend(self.raised_reset(s)),
+                        Act::RaisedPlace => events.push(Event::RaisedPlace),
                         Act::Key(name) => self.selected_key = Some(name),
                         Act::KeyboardProfile => {
                             s.keypad.enabled ^= true;
@@ -12191,17 +12212,19 @@ mod tests {
             Page::Raised,
             "Back left the editor, not the page"
         );
-        // A slider moves the offset; its click sounds when the finger lifts.
+        // Move On Screen, where the mod has its sliders, asks the game for the drag editor, and only
+        // with a world open.
         tap(&mut ui, &mut s, select(size).edit);
-        let slider = edit(size).x;
-        let (x, y) = (slider[0] + slider[2] - 0.5, slider[1] + 10.0);
+        let place = edit(size).place;
+        let (x, y) = (place[0] + place[2] / 2.0, place[1] + place[3] / 2.0);
         let events = ui.click(&mut s, &atlas, x, y, size, framebuffer, false, false);
-        assert_eq!(events, [Event::Changed]);
-        assert_eq!(s.raised.groups["Mine"].offset.x, 600);
-        assert!(ui.list_slider_at(&s, size, centre(slider)));
-        assert!(!ui.list_slider_at(&s, size, centre(edit(size).back)));
+        assert!(events.is_empty(), "no world: {events:?}");
+        ui.in_world = true;
+        let events = ui.click(&mut s, &atlas, x, y, size, framebuffer, false, false);
+        assert_eq!(events, [Event::ButtonClick, Event::RaisedPlace]);
+        assert!(!ui.list_slider_at(&s, size, centre(place)));
         assert!(ui.list_button_at(&s, size, centre(edit(size).back)));
-        assert_eq!(ui.release(), [Event::ButtonClick, Event::Changed]);
+        assert_eq!(ui.release(), []);
         // The page draws, in each of its screens.
         let draw = |ui: &mut OptionsUi, s: &Settings| {
             let scale = crate::hud::GuiScale {
@@ -12268,6 +12291,36 @@ mod tests {
         let events = tap_reset(&mut ui, &mut s);
         assert!(!events.contains(&Event::Changed));
         assert!(s.raised.groups.contains_key("Keep"));
+    }
+
+    #[test]
+    fn move_on_screen_is_on_the_touch_page_and_needs_a_world_to_open() {
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        let size = (427.0, 4000.0);
+        let find = |ui: &mut OptionsUi, s: &Settings| {
+            let (widgets, ..) = ui.layout(s, size.0, size.1);
+            widgets.iter().find_map(|w| match &w.kind {
+                WKind::Button {
+                    act: Act::RaisedPlace,
+                    active,
+                    ..
+                } => Some((w.x + w.w / 2.0, w.y + w.h / 2.0, *active)),
+                _ => None,
+            })
+        };
+        ui.show(Page::Touch);
+        let (x, y, active) = find(&mut ui, &s).expect("a Move On Screen button");
+        assert!(!active, "from the title there is no HUD to drag");
+        let events = ui.click(&mut s, &atlas, x, y, size, [854, 480], false, false);
+        assert!(!events.contains(&Event::RaisedPlace));
+        ui.in_world = true;
+        ui.show(Page::Touch);
+        let (x, y, active) = find(&mut ui, &s).expect("a Move On Screen button");
+        assert!(active, "in a world");
+        let events = ui.click(&mut s, &atlas, x, y, size, [854, 480], false, false);
+        assert!(events.contains(&Event::RaisedPlace), "{events:?}");
     }
 
     #[test]

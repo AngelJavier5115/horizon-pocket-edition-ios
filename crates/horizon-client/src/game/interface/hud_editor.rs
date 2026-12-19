@@ -20,6 +20,9 @@ pub(super) struct HudEditor {
     guides: (Option<f32>, Option<f32>),
     /// Opened from the PvP & HUD page: Done goes back there.
     from_options: bool,
+    /// Raised's editor, in place of the PvP widgets' (`raised_place.rs`): the layers of the HUD
+    /// in their boxes, to drag. Opened from the Touch page; Done goes back there.
+    pub(in crate::game) raised: Option<super::raised_place::RaisedPlace>,
 }
 
 /// The style buttons, two to a row, then Reset and Done.
@@ -68,11 +71,36 @@ impl Game<'_> {
         self.screen = Screen::HudEditor;
         self.capture(false);
     }
+    /// Opens Raised's editor over the game, from the Touch page: the HUD stays, with a box around
+    /// each layer to drag.
+    pub(super) fn open_raised_place(&mut self) {
+        if self.player.is_none() || self.title.is_some() {
+            return;
+        }
+        self.native_input.mappings.release_all();
+        self.keys.clear();
+        self.pvp.editor = Some(HudEditor {
+            from_options: true,
+            raised: Some(super::raised_place::RaisedPlace::default()),
+            ..HudEditor::default()
+        });
+        self.screen = Screen::HudEditor;
+        self.capture(false);
+    }
     pub(super) fn close_hud_editor(&mut self) {
-        let from_options = self.pvp.editor.take().is_some_and(|e| e.from_options);
+        let (from_options, raised) = self
+            .pvp
+            .editor
+            .take()
+            .map_or((false, false), |e| (e.from_options, e.raised.is_some()));
         self.settings.save(&Self::options_path());
         if from_options {
-            self.open_options_at(false, horizon_client::options_ui::Page::Pvp);
+            let page = if raised {
+                horizon_client::options_ui::Page::Touch
+            } else {
+                horizon_client::options_ui::Page::Pvp
+            };
+            self.open_options_at(false, page);
         } else {
             self.screen = Screen::Playing;
             self.capture(true);
@@ -91,7 +119,7 @@ impl Game<'_> {
     }
     /// Whether the HUD draws the editor's stand-ins for widgets that have nothing to show.
     pub(super) fn hud_editing(&self) -> bool {
-        self.screen == Screen::HudEditor
+        self.screen == Screen::HudEditor && !self.raised_recording()
     }
     fn style_label(&self, opt: Opt) -> Text {
         let p = &self.settings.extras.pvp;
@@ -113,6 +141,9 @@ impl Game<'_> {
             .find(|(_, [x, y, w, h])| cx >= *x && cx < x + w && cy >= *y && cy < y + h)
     }
     pub(super) fn draw_hud_editor(&mut self, batch: &mut HudBatch) {
+        if self.raised_recording() {
+            return self.draw_raised_place(batch);
+        }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         let atlas = &self.gui.atlas;
         let (w, h) = (batch.width, batch.height);
@@ -159,6 +190,9 @@ impl Game<'_> {
     }
     /// A press: a button, else the widget under the cursor (right button: back to its corner).
     pub(super) fn hud_editor_press(&mut self, right: bool) {
+        if self.raised_recording() {
+            return self.raised_place_press(right);
+        }
         let size = self.gui_size();
         for (i, &(x, y)) in buttons(size).iter().enumerate() {
             if right || !ui::hovered(self.cursor, x, y, BUTTON_W, BUTTON_H) {
@@ -192,6 +226,9 @@ impl Game<'_> {
     }
     /// The cursor moved: the held widget follows, snapping to edges near it.
     pub(super) fn hud_editor_drag(&mut self) {
+        if self.raised_recording() {
+            return self.raised_place_drag();
+        }
         let Some((id, dx, dy)) = self.pvp.editor.as_ref().and_then(|e| e.drag) else {
             return;
         };
@@ -211,6 +248,9 @@ impl Game<'_> {
         }
     }
     pub(super) fn hud_editor_release(&mut self) {
+        if self.raised_recording() {
+            return self.raised_place_release();
+        }
         if let Some(e) = &mut self.pvp.editor
             && e.drag.take().is_some()
         {
@@ -220,6 +260,10 @@ impl Game<'_> {
     }
     /// The wheel over a widget resizes it by 10%.
     pub(super) fn hud_editor_scroll(&mut self, amount: f64) {
+        // Raised's boxes have no size to turn.
+        if self.raised_recording() {
+            return;
+        }
         let Some((id, _)) = self.widget_under_cursor() else {
             return;
         };

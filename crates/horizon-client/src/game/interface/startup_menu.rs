@@ -1041,6 +1041,7 @@ impl Loading {
                 Event::NativeSettings(_)
                 | Event::NativeSetting(..)
                 | Event::HudEditor
+                | Event::RaisedPlace
                 | Event::OpenCatalog(_)
                 | Event::NativeGame(_) => {}
                 // Saved by `Changed`; the game reads the native mods' set as it starts.
