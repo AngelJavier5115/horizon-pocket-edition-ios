@@ -22,6 +22,8 @@ use browser::{
 };
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use std::{fs, path::Path};
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2/search";
@@ -68,18 +70,22 @@ pub fn search(
     match shelf {
         Shelf::Mods => {
             // Left out first, then paged: a page that lost all its rows would look like the end.
-            let mut query = Query::new(text, Kind::Mod);
-            query.limit = usize::MAX;
-            Ok(Registry
-                .search(&query)?
-                .into_iter()
-                .filter(|p| p.support().installable())
-                .filter(|p| NATIVE_MODS_BUILD || !is_native_mod(p))
-                .filter(|p| !hidden_native_mod(p))
-                .filter(|p| !hidden_content_mod(p))
-                .skip(offset)
-                .take(limit)
-                .collect())
+            // The whole list is made for the first page and sliced for the ones after it, so the
+            // registry sorting again meanwhile can't repeat a row or skip one between two pages.
+            let list = whole_list((Shelf::Mods, text.to_owned()), offset == 0, || {
+                let mut query = Query::new(text, Kind::Mod);
+                query.limit = usize::MAX;
+                Ok(Registry
+                    .search(&query)?
+                    .into_iter()
+                    .filter(|p| p.support().installable())
+                    .filter(|p| NATIVE_MODS_BUILD || !is_native_mod(p))
+                    .filter(|p| !hidden_native_mod(p))
+                    .filter(|p| !hidden_content_mod(p))
+                    .filter(|p| !pin_unavailable(p))
+                    .collect())
+            })?;
+            Ok(list.iter().skip(offset).take(limit).cloned().collect())
         }
         Shelf::ResourcePacks => {
             let mut query = Query::new(text, Kind::ResourcePack);
@@ -93,11 +99,14 @@ pub fn search(
             // of them, and the pages go on into Modrinth's. Its index being out of reach doesn't
             // take Modrinth's away.
             let own = if text.trim().is_empty() {
-                Vec::new()
+                Arc::default()
             } else {
-                let mut query = Query::new(text, Kind::Shader);
-                query.limit = usize::MAX;
-                Registry.search(&query).unwrap_or_default()
+                let key = (Shelf::ShaderPacks, text.to_owned());
+                whole_list(key, offset == 0, || {
+                    let mut query = Query::new(text, Kind::Shader);
+                    query.limit = usize::MAX;
+                    Ok(Registry.search(&query).unwrap_or_default())
+                })?
             };
             let mut page: Vec<Project> = own.iter().skip(offset).take(limit).cloned().collect();
             if page.len() < limit {
@@ -240,6 +249,53 @@ fn hidden_content_mod(project: &Project) -> bool {
         && ONLY_CONTENT_MODS
             .get()
             .is_some_and(|ids| !ids.contains(&project.id))
+}
+
+/// Horizon PE: installs each registry project of `pins` (id, version) in the version it comes with
+/// and no other: the one CI checked (a native mod compiles against the game's mod API, a content
+/// mod carries no code an iPhone can't run), however many newer ones the registry has. A project
+/// whose version the registry no longer has, or took down, is not on the Mods shelf. Only the
+/// first call counts.
+pub fn pin_versions(pins: impl IntoIterator<Item = (String, String)>) {
+    browser::horizon::pin_versions(pins);
+}
+
+/// Horizon PE: the version `project` installs in when it is pinned ([`pin_versions`]).
+pub fn pinned_version(project: &Project) -> Option<&'static str> {
+    if project.source == SourceId::Horizon {
+        browser::horizon::pinned_version(&project.id)
+    } else {
+        None
+    }
+}
+
+/// Whether `project`'s pinned version is gone from the registry or taken down: nothing is offered
+/// in its place, which nobody checked.
+fn pin_unavailable(project: &Project) -> bool {
+    project.source == SourceId::Horizon && browser::horizon::pin_unavailable(&project.id)
+}
+
+/// What a search found, whole, by the shelf and words it was for. The first page makes it again;
+/// the pages after it are slices of the one kept (`list::Kept`).
+static WHOLE: Mutex<list::Kept<(Shelf, String), Project>> = Mutex::new(list::Kept::new());
+
+/// The whole list of the search `key`: made by `make` for the first page (`first`), and when none
+/// is kept for the pages after it.
+fn whole_list(
+    key: (Shelf, String),
+    first: bool,
+    make: impl FnOnce() -> Result<Vec<Project>, String>,
+) -> Result<Arc<Vec<Project>>, String> {
+    let now = Instant::now();
+    if !first {
+        let kept = WHOLE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(list) = kept.get(&key, now) {
+            return Ok(list);
+        }
+    }
+    let list = make()?;
+    let mut kept = WHOLE.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(kept.put(key, now, list))
 }
 
 /// Whether `project` is a native mod, which only runs once compiled into the game. The registry

@@ -413,13 +413,21 @@ fn page_lines(
     out
 }
 
-/// The Minecraft versions a project's files are for: "For Minecraft 1.21.4, 26.1".
+/// The version a project installs in (iOS: the one CI checked, which may not be the newest the
+/// registry has), then the Minecraft versions its files are for: "Version 0.3.0 · For Minecraft
+/// 1.21.4, 26.1".
 fn versions_line(project: &Project) -> String {
-    if project.game_versions.is_empty() {
-        String::new()
-    } else {
-        format!("For Minecraft {}", project.game_versions.join(", "))
+    let mut parts = Vec::new();
+    if let Some(version) = starling_catalog::pinned_version(project) {
+        parts.push(format!("Version {version}"));
     }
+    if !project.game_versions.is_empty() {
+        parts.push(format!(
+            "For Minecraft {}",
+            project.game_versions.join(", ")
+        ));
+    }
+    parts.join(" \u{b7} ")
 }
 
 /// Horizon PE: a project's page, in the list's place: its picture with what it is and who made
@@ -1975,17 +1983,28 @@ impl Game<'_> {
                     // The older-format mods this release builds, which the registry lists no
                     // more, join its index with entries of their own.
                     starling_catalog::add_projects(&horizon_client::mod_builds::older_catalog());
+                    let checked = horizon_client::mod_builds::buildable();
                     starling_catalog::only_native_mods(
-                        horizon_client::mod_builds::buildable()
-                            .iter()
+                        checked
+                            .keys()
                             .chain(horizon_client::mod_builds::older().keys())
                             .cloned(),
                     );
                     // And only the content mods without code: one with WebAssembly can't run
                     // in an iPhone app (horizon_client::mod_builds::runnable_content).
-                    if let Some(content) = horizon_client::mod_builds::runnable_content() {
-                        starling_catalog::only_content_mods(content.iter().cloned());
+                    let content = horizon_client::mod_builds::runnable_content();
+                    if let Some(content) = content {
+                        starling_catalog::only_content_mods(content.keys().cloned());
                     }
+                    // Each of them installs in the version CI checked, not in a newer one the
+                    // registry may have by now, which nobody has compiled or opened; one whose
+                    // checked version is gone from the registry is not offered at all.
+                    starling_catalog::pin_versions(
+                        checked
+                            .iter()
+                            .chain(content.into_iter().flatten())
+                            .map(|(id, version)| (id.clone(), version.clone())),
+                    );
                 }
                 let found =
                     starling_catalog::search(shelf, &query, everything, ask.offset, list::PAGE)

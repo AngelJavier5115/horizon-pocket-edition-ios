@@ -1,13 +1,30 @@
 name: catalog-mods-check
-# Which of the catalog's native mods this engine builds into the app. Each mod a build can take (one
-# that uses only the mod API: tools/ios_native_sdk.py `survey`) is compiled against this source's
-# mod API, alone, for the desktop: what its code asks of the API is the same on a phone. The result
-# is packaging/ios/catalog-buildable.json (the `catalog-buildable` artifact, to commit): the game's
-# catalog offers only the mods in it, so nobody is offered a mod whose build would fail. The
-# summary names every mod left out, with why.
+# Which of the catalog's native mods this engine builds into the app, and in which version. Each mod
+# a build can take (one that uses only the mod API: tools/ios_native_sdk.py `survey`) is compiled
+# against this source's mod API, alone, for the desktop: what its code asks of the API is the same
+# on a phone. The newest version is tried first; when it does not compile, up to three older ones
+# the registry has not taken back. The result is packaging/ios/catalog-buildable.json (the
+# `catalog-buildable` artifact, to commit): each mod with the newest version that compiled. The
+# game's catalog offers only those mods and installs each in that version, so nobody is offered a
+# mod whose build would fail, and a newer version nobody compiled is never taken in its place. The
+# summary names every mod left out, with the first compile error of its newest version.
+#
+# The mods are shared out over SHARDS jobs by a hash of their ids; the last job puts their reports
+# together and fails if any mod is missing from them. The index the check reads is Horizon's
+# registry when it answers (and then it must be an index the app reads: a registry that answers
+# but can't be read fails the run), else this port's copy of it, which lists one version of each
+# mod; the first job says which, in its log and in the run's summary.
 on:
   workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: "Write the list even if it has fewer than half the mods of the list before"
+        type: boolean
+        default: false
   push:
+    # Only the working branch: a merge of it into the other editions' branches changes this file
+    # too, and each of those would start the same hours-long check again.
+    branches: [sync/0.9.0]
     paths:
       - .github/workflows/catalog-mods-check.yml
 permissions:
@@ -19,96 +36,117 @@ env:
   HORIZON_TELEMETRY_URL: "off"
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
+  # The number of parts the mods are shared in: the matrix of `survey` lists one job for each.
+  SHARDS: "6"
 
 jobs:
-  check:
+  index:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 15
+    outputs:
+      source: ${{ steps.pick.outputs.source }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # Horizon's registry, else this port's copy of its index (packaging/ios/registry): the copy only
+      # when the registry can't be reached. An answer that is no index the app reads fails the step.
+      - name: Pick the index
+        id: pick
+        run: python3 tools/ios_native_sdk.py pick-index packaging/ios/registry/index.json "$RUNNER_TEMP/index.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-index
+          path: ${{ runner.temp }}/index.json
+          retention-days: 14
+          if-no-files-found: error
+
+  survey:
+    needs: index
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalog-index
+          path: ${{ runner.temp }}/index
       - name: Install Rust
         run: bash tools/ci/rustup_install.sh --profile minimal
       # A run at a tag (each v* tag's push runs this) keeps no cache: only a run at that same tag
-      # could read it, and it would push a branch's out of GitHub's 10 GB for the repository.
+      # could read it, and it would push a branch's out of GitHub's 10 GB for the repository. One
+      # part saves it; the others read it.
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: catalog-mods
           cache-on-failure: true
-          save-if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      - name: Unpack the catalog's native mods
-        run: |
-          set -euo pipefail
-          # Horizon's registry, else this port's copy of its index (packaging/ios/registry).
-          curl -fsSL --retry 3 https://horizon-rust.github.io/horizon-mods/index.json -o "$RUNNER_TEMP/index.json" \
-            || cp packaging/ios/registry/index.json "$RUNNER_TEMP/index.json"
-          python3 tools/ios_native_sdk.py survey "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/survey.json"
+          save-if: ${{ matrix.part == 0 && !startsWith(github.ref, 'refs/tags/') }}
       # The API the mods are compiled against, once, so each mod's own errors are only its own.
       - name: Build the mod API
         run: cargo check -p horizon-mod-api
-      - name: Compile each mod alone
-        run: |
-          set -uo pipefail
-          mkdir -p "$RUNNER_TEMP/logs"
-          python3 - "$RUNNER_TEMP/survey.json" "$RUNNER_TEMP/logs" <<'PY'
-          import json, pathlib, subprocess, sys
-          survey, logs = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-          rows = json.loads(survey.read_text(encoding="utf-8"))
-          for mod, row in sorted(rows.items()):
-              package = row.get("package")
-              if not package:
-                  continue
-              run = subprocess.run(["cargo", "check", "-p", package, "--message-format", "short"],
-                                   capture_output=True, text=True)
-              (logs / f"{mod}.log").write_text(run.stdout + run.stderr, encoding="utf-8")
-              if run.returncode == 0:
-                  row["built"] = True
-              else:
-                  errors = [l for l in run.stderr.splitlines() if ": error" in l or l.startswith("error")]
-                  row["failed"] = errors[:3] or ["it did not compile"]
-              print(f"{mod} {row['version']}: {'ok' if row.get('built') else 'FAILED'}", flush=True)
-          survey.write_text(json.dumps(rows, indent=1) + "\n", encoding="utf-8")
-          PY
-      - name: Write the list and the report
+      # Each version of each mod of this part is the workspace's only package while it is compiled
+      # (`cargo check -p hmod-<id>`): a package that does not resolve fails only itself.
+      - name: Compile this part's mods, each alone
         run: |
           set -euo pipefail
-          python3 - "$RUNNER_TEMP/survey.json" packaging/ios/catalog-buildable.json <<'PY'
-          import datetime, json, os, pathlib, sys
-          rows = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-          path = pathlib.Path(sys.argv[2])
-          before = json.loads(path.read_text(encoding="utf-8"))
-          built = {mod: row["version"] for mod, row in sorted(rows.items()) if row.get("built")}
-          path.write_text(json.dumps({
-              "engine": before["engine"],
-              "checked": datetime.date.today().isoformat(),
-              "mods": built,
-          }, indent=1) + "\n", encoding="utf-8")
-          failed = {m: r for m, r in rows.items() if "failed" in r}
-          refused = {m: r for m, r in rows.items() if "refused" in r}
-          lines = [f"## Catalog mods this engine builds: {len(built)} of {len(rows)}", "",
-                   f"{len(failed)} do not compile against this engine's mod API; {len(refused)} are not mods a build takes.",
-                   "", "### Do not compile", "", "| Mod | Version | First error |", "|---|---|---|"]
-          for mod, row in sorted(failed.items()):
-              first = row["failed"][0].replace("|", "\\|")[:200]
-              lines.append(f"| {mod} | {row['version']} | `{first}` |")
-          lines += ["", "### Not taken", "", "| Mod | Version | Why |", "|---|---|---|"]
-          for mod, row in sorted(refused.items()):
-              lines.append(f"| {mod} | {row['version']} | {row['refused'].replace('|', ' ')[:200]} |")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-              out.write("\n".join(lines) + "\n")
-          print(f"{len(built)} built, {len(failed)} failed, {len(refused)} not taken")
-          PY
-          cp "$RUNNER_TEMP/survey.json" "$RUNNER_TEMP/logs/survey.json"
+          mkdir -p "$RUNNER_TEMP/logs"
+          python3 tools/ios_native_sdk.py survey "$RUNNER_TEMP/index/index.json" \
+            "$RUNNER_TEMP/survey-${{ matrix.part }}.json" "${{ matrix.part }}/$SHARDS" "$RUNNER_TEMP/logs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: survey-${{ matrix.part }}
+          path: ${{ runner.temp }}/survey-${{ matrix.part }}.json
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: catalog-mods-logs-${{ matrix.part }}
+          path: ${{ runner.temp }}/logs/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  merge:
+    needs: [index, survey]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalog-index
+          path: ${{ runner.temp }}/index
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: survey-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/surveys
+      - name: Write the list and the report
+        env:
+          INDEX_SOURCE: ${{ needs.index.outputs.source }}
+          ALLOW_SHRINK: ${{ inputs.allow_shrink }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [ "${ALLOW_SHRINK:-false}" = true ]; then options+=(--allow-shrink); fi
+          python3 tools/ios_native_sdk.py merge "$RUNNER_TEMP/index/index.json" \
+            packaging/ios/catalog-buildable.json "$RUNNER_TEMP/summary.md" \
+            "$RUNNER_TEMP"/surveys/survey-*.json --source "$INDEX_SOURCE" "${options[@]}"
+      - name: Show the report
+        if: ${{ always() }}
+        run: |
+          if [ -f "$RUNNER_TEMP/summary.md" ]; then cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: catalog-buildable
           path: packaging/ios/catalog-buildable.json
           retention-days: 30
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() }}
-        with:
-          name: catalog-mods-logs
-          path: ${{ runner.temp }}/logs/
-          retention-days: 14

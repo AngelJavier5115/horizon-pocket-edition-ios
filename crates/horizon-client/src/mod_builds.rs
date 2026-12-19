@@ -20,30 +20,47 @@ const BUILT_WITH: Option<&str> = option_env!("HORIZON_MOD_BUILDS_URL");
 /// compiled against this source's mod API.
 const BUILDABLE: &str = include_str!("../../../packaging/ios/catalog-buildable.json");
 
-/// The ids of the list `text` for the engine `engine`; None when it is not a list or is another
-/// engine's.
+/// The mods of the list `list` (`{"mods": {"<id>": "<version>"}}`) that `id_ok` takes, each with
+/// the version its check proved: CI compiled that version, and no other. The version is empty
+/// when the list names none a build could ask for (an older list of ids alone): the mod is then
+/// installed in its newest, as before the lists named versions. None when it is no list of mods.
+fn checked_in(
+    list: &serde_json::Value,
+    id_ok: impl Fn(&str) -> bool,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    Some(
+        list["mods"]
+            .as_object()?
+            .iter()
+            .filter(|(id, _)| id_ok(id))
+            .map(|(id, version)| {
+                let version = version.as_str().filter(|v| names_a_version(v));
+                (id.clone(), version.unwrap_or_default().to_owned())
+            })
+            .collect(),
+    )
+}
+
+/// The mods of the list `text` for the engine `engine`, each with its checked version
+/// ([`checked_in`]); None when it is not a list or is another engine's.
 fn buildable_in(
     text: &str,
     engine: Option<&str>,
-) -> Option<(String, std::collections::BTreeSet<String>)> {
+) -> Option<(String, std::collections::BTreeMap<String, String>)> {
     let list: serde_json::Value = serde_json::from_str(text).ok()?;
     let of = list["engine"].as_str()?;
     if engine.is_some_and(|engine| engine != of) {
         return None;
     }
-    let mods = list["mods"]
-        .as_object()?
-        .keys()
-        .filter(|id| names_a_mod(id, "0"))
-        .cloned()
-        .collect();
+    let mods = checked_in(&list, |id| names_a_mod(id, "0"))?;
     Some((of.to_owned(), mods))
 }
 
-/// The catalog's native mods a build of this app can take, by id: the list the app was built
-/// with, or the repository's newer one for the same engine (mods published since), asked for
-/// once. It blocks: the catalog asks from its search thread.
-pub fn buildable() -> &'static std::collections::BTreeSet<String> {
+/// The catalog's native mods a build of this app can take, by id, each with the version the
+/// check compiled (the catalog installs that one, not a newer one nobody checked): the list the
+/// app was built with, or the repository's newer one for the same engine (mods published since),
+/// asked for once. It blocks: the catalog asks from its search thread.
+pub fn buildable() -> &'static std::collections::BTreeMap<String, String> {
     LIST.get_or_init(|| {
         let (engine, built_with) = buildable_in(BUILDABLE, None).unwrap_or_default();
         let url = format!(
@@ -74,18 +91,20 @@ fn fetched(url: &str) -> Option<String> {
 /// run, and the registry's index does not say which do.
 const CONTENT: &str = include_str!("../../../packaging/ios/catalog-content.json");
 
-/// The ids of the list `text`; None when it is not a list.
-fn content_in(text: &str) -> Option<std::collections::BTreeSet<String>> {
+/// The mods of the list `text`, each with the version whose package was opened and found to be
+/// content alone ([`checked_in`]); None when it is not a list.
+fn content_in(text: &str) -> Option<std::collections::BTreeMap<String, String>> {
     let list: serde_json::Value = serde_json::from_str(text).ok()?;
-    Some(list["mods"].as_object()?.keys().cloned().collect())
+    checked_in(&list, |_| true)
 }
 
-/// The catalog's content mods this app runs, by id: the repository's list (mods published since
-/// the app was built), else the one the app was built with, asked for once. None when neither
-/// reads: then nothing is known, and nothing is to be hidden for it. It blocks: the catalog asks
-/// from its search thread.
-pub fn runnable_content() -> Option<&'static std::collections::BTreeSet<String>> {
-    static LIST: std::sync::OnceLock<Option<std::collections::BTreeSet<String>>> =
+/// The catalog's content mods this app runs, by id, each with the version that was checked (the
+/// catalog installs that one: a newer one may carry code): the repository's list (mods published
+/// since the app was built), else the one the app was built with, asked for once. None when
+/// neither reads: then nothing is known, and nothing is to be hidden for it. It blocks: the
+/// catalog asks from its search thread.
+pub fn runnable_content() -> Option<&'static std::collections::BTreeMap<String, String>> {
+    static LIST: std::sync::OnceLock<Option<std::collections::BTreeMap<String, String>>> =
         std::sync::OnceLock::new();
     LIST.get_or_init(|| {
         let url = format!(
@@ -100,12 +119,13 @@ pub fn runnable_content() -> Option<&'static std::collections::BTreeSet<String>>
 }
 
 /// [`buildable`]'s list, once it was asked for.
-static LIST: std::sync::OnceLock<std::collections::BTreeSet<String>> = std::sync::OnceLock::new();
+static LIST: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
+    std::sync::OnceLock::new();
 
 /// [`buildable`] without the network, for what is drawn: the list the catalog asked for, if it
 /// has, else the one the app was built with.
-pub fn buildable_known() -> &'static std::collections::BTreeSet<String> {
-    static OWN: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+pub fn buildable_known() -> &'static std::collections::BTreeMap<String, String> {
+    static OWN: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
         std::sync::OnceLock::new();
     LIST.get()
         .unwrap_or_else(|| OWN.get_or_init(|| buildable_in(BUILDABLE, None).unwrap_or_default().1))
@@ -207,12 +227,16 @@ pub fn names_a_mod(id: &str, version: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && !id.starts_with('_');
-    let version_ok = (1..=32).contains(&version.len())
+    id_ok && names_a_version(version)
+}
+
+/// The version half of [`names_a_mod`].
+fn names_a_version(version: &str) -> bool {
+    (1..=32).contains(&version.len())
         && version
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'))
-        && version.as_bytes()[0].is_ascii_alphanumeric();
-    id_ok && version_ok
+        && version.as_bytes()[0].is_ascii_alphanumeric()
 }
 
 /// `id@version`, as a request names a mod.
@@ -616,13 +640,45 @@ mod tests {
     fn the_content_list_has_no_mod_with_code() {
         let listed = content_in(CONTENT).expect("the list the app carries");
         assert!(listed.len() >= 30, "{}", listed.len());
-        assert!(listed.contains("additional_lights"));
+        assert!(listed.contains_key("additional_lights"));
         for code in ["jade_horizon", "clumps", "world_atlas", "speedometer"] {
-            assert!(!listed.contains(code), "{code}");
+            assert!(!listed.contains_key(code), "{code}");
         }
         assert!(content_in("<html>").is_none());
         assert!(content_in(r#"{"checked":"x"}"#).is_none());
         assert_eq!(content_in(r#"{"mods":{}}"#).map(|l| l.len()), Some(0));
+    }
+
+    /// The catalog installs the version CI checked, so the lists the app carries must name one for
+    /// every mod, or a mod without one would be installed in its newest, unchecked.
+    #[test]
+    fn the_lists_the_app_carries_name_the_checked_version_of_each_mod() {
+        for (what, list) in [
+            (
+                "catalog-buildable.json",
+                buildable_in(BUILDABLE, None).unwrap().1,
+            ),
+            ("catalog-content.json", content_in(CONTENT).unwrap()),
+        ] {
+            assert!(!list.is_empty(), "{what}");
+            for (id, version) in &list {
+                assert!(names_a_version(version), "{what}: {id}: {version:?}");
+            }
+        }
+        // The versions come as the check wrote them, whatever the id.
+        let content =
+            content_in(r#"{"mods":{"Hello":"1.2.3","dark":"x y","older":1,"plain":""}}"#).unwrap();
+        assert_eq!(
+            content.into_iter().collect::<Vec<_>>(),
+            [
+                ("Hello".to_owned(), "1.2.3".to_owned()),
+                // A version no build could ask for, or none: the mod stays listed, unpinned
+                // (empty), as a list of ids alone always read.
+                ("dark".to_owned(), String::new()),
+                ("older".to_owned(), String::new()),
+                ("plain".to_owned(), String::new()),
+            ]
+        );
     }
 
     #[test]
@@ -631,14 +687,26 @@ mod tests {
         // What is drawn knows the list without asking for it; the mods that change the game's own
         // source (in the catalog, and in no build) are not on it.
         assert_eq!(buildable_known(), &built_with);
-        assert!(!built_with.contains("voice_chat") && !built_with.contains("freecam_plus"));
+        assert!(!built_with.contains_key("voice_chat") && !built_with.contains_key("freecam_plus"));
         assert!(!engine.is_empty());
-        assert!(built_with.iter().all(|id| names_a_mod(id, "0")));
+        assert!(built_with.keys().all(|id| names_a_mod(id, "0")));
         let text =
             r#"{"engine":"starling-0.9.0","mods":{"zoom":"1.0.0","Bad Id":"1","gamma":"2"}}"#;
         let (of, mods) = buildable_in(text, Some("starling-0.9.0")).unwrap();
         assert_eq!(of, "starling-0.9.0");
-        assert_eq!(mods.into_iter().collect::<Vec<_>>(), ["gamma", "zoom"]);
+        assert_eq!(
+            mods.into_iter().collect::<Vec<_>>(),
+            [
+                ("gamma".to_owned(), "2".to_owned()),
+                ("zoom".to_owned(), "1.0.0".to_owned())
+            ]
+        );
+        // A list of ids alone (before the lists named versions) still reads: the mods are on it,
+        // with no version to hold them to.
+        let (_, old) =
+            buildable_in(r#"{"engine":"e","mods":{"zoom":true,"gamma":null}}"#, None).unwrap();
+        assert_eq!(old.get("zoom").map(String::as_str), Some(""));
+        assert_eq!(old.len(), 2);
         // Another engine's list, and what is no list.
         assert!(buildable_in(text, Some("starling-0.10.0")).is_none());
         assert!(buildable_in("<html>", None).is_none());

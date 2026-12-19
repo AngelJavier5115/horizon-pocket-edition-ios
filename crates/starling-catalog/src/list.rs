@@ -3,9 +3,15 @@
 //! units.
 use crate::browser::Project;
 use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The rows one request asks for. A source's offset moves by this, whatever a page brought.
 pub const PAGE: usize = 20;
+/// How long a search's whole result list is kept for the pages that come after its first.
+pub const KEPT_FOR: Duration = Duration::from_secs(10 * 60);
+/// How many searches' lists are kept at once: the one on screen, and the few before it.
+const KEPT_LISTS: usize = 4;
 /// How far a finger moves before it drags instead of tapping: a 60th of a phone's short side, as
 /// the game's other lists (`touch::slop`).
 pub const SLOP: f32 = 12.0;
@@ -44,6 +50,49 @@ pub fn friendly(raw: &str, otherwise: &str) -> String {
         otherwise.to_owned()
     } else {
         raw.to_owned()
+    }
+}
+
+/// The whole result list of a search, kept while its pages are asked for one after another. A page
+/// is a slice of it, not a search of its own: the registry's list is sorted by downloads, and
+/// those change while the player scrolls, so a page searched again could repeat a row or skip one
+/// (Starling #903). `K` names the search: its shelf and words.
+pub struct Kept<K, T> {
+    lists: Vec<(K, Instant, Arc<Vec<T>>)>,
+}
+
+impl<K, T> Kept<K, T> {
+    pub const fn new() -> Self {
+        Self { lists: Vec::new() }
+    }
+}
+
+impl<K, T> Default for Kept<K, T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K: PartialEq, T> Kept<K, T> {
+    /// The list kept for `key`, if it was kept less than [`KEPT_FOR`] before `now`.
+    pub fn get(&self, key: &K, now: Instant) -> Option<Arc<Vec<T>>> {
+        self.lists
+            .iter()
+            .find(|(kept, at, _)| kept == key && now.saturating_duration_since(*at) < KEPT_FOR)
+            .map(|(_, _, list)| list.clone())
+    }
+
+    /// Keeps `list` as the one of `key` at `now`, in place of any it had. Lists past their time
+    /// go, and the oldest of the rest when there are too many. Gives it back, to slice.
+    pub fn put(&mut self, key: K, now: Instant, list: Vec<T>) -> Arc<Vec<T>> {
+        self.lists
+            .retain(|(kept, at, _)| *kept != key && now.saturating_duration_since(*at) < KEPT_FOR);
+        while self.lists.len() >= KEPT_LISTS {
+            self.lists.remove(0);
+        }
+        let list = Arc::new(list);
+        self.lists.push((key, now, list.clone()));
+        list
     }
 }
 

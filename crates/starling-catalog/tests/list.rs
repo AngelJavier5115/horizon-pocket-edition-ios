@@ -1,8 +1,10 @@
 //! The catalog's list without its screen or the network: the pages adding up and the finger.
 use starling_catalog::browser::{Kind, Project, SourceId};
 use starling_catalog::list::{
-    friendly, near_end, rows_shown, shown_part, Feed, Scroller, Tail, PAGE, SLOP,
+    friendly, near_end, rows_shown, shown_part, Feed, Kept, Scroller, Tail, KEPT_FOR, PAGE, SLOP,
 };
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 fn project(id: &str) -> Project {
     Project {
@@ -326,4 +328,99 @@ fn a_technical_error_gets_the_fallback_and_a_plain_one_stays() {
     );
     let plain = "Foo needs other projects, which can't be installed from here.";
     assert_eq!(friendly(plain, "Try again."), plain);
+}
+
+/// The page `offset` of a search the way the Mods shelf serves it (`whole_list`): the first page
+/// searches again and keeps the whole list, the others are slices of what was kept.
+fn page_of(
+    kept: &mut Kept<&'static str, Project>,
+    sorted: &[usize],
+    offset: usize,
+    now: Instant,
+) -> Result<Vec<Project>, String> {
+    let made = || sorted.iter().map(|i| project(&i.to_string())).collect();
+    let whole = match kept.get(&"zoom", now).filter(|_| offset > 0) {
+        Some(kept) => kept,
+        None => kept.put("zoom", now, made()),
+    };
+    Ok(whole.iter().skip(offset).take(PAGE).cloned().collect())
+}
+
+/// Starling #903: the registry's list is sorted by downloads, which change while the player
+/// scrolls, so a page searched again repeated some rows and skipped others.
+#[test]
+fn pages_cut_from_the_kept_list_neither_repeat_nor_skip_when_the_order_moves() {
+    let t0 = Instant::now();
+    let mut kept = Kept::new();
+    let mut sorted: Vec<usize> = (0..50).collect();
+    let mut feed = Feed::default();
+    let first = feed.restart();
+    feed.answer(first, page_of(&mut kept, &sorted, first.offset, t0));
+    // The downloads change: the registry sorts the same projects another way.
+    sorted.swap(3, 30);
+    sorted.rotate_left(7);
+    let second = feed.next().unwrap();
+    feed.answer(
+        second,
+        page_of(
+            &mut kept,
+            &sorted,
+            second.offset,
+            t0 + Duration::from_secs(60),
+        ),
+    );
+    let third = feed.next().unwrap();
+    feed.answer(
+        third,
+        page_of(
+            &mut kept,
+            &sorted,
+            third.offset,
+            t0 + Duration::from_secs(120),
+        ),
+    );
+    assert_eq!(ids(&feed), first_of(0..50));
+    // Searched again for the second page, the same moves would have given 3 a second time (it
+    // moved down the list) and left out 20 (it moved up).
+    let again: Vec<usize> = sorted.iter().skip(PAGE).take(PAGE).copied().collect();
+    assert!(again.contains(&3) && !again.contains(&20), "{again:?}");
+}
+
+#[test]
+fn a_kept_list_is_the_one_of_its_search_and_lapses() {
+    let t0 = Instant::now();
+    let mut kept: Kept<&str, u32> = Kept::new();
+    assert!(kept.get(&"zoom", t0).is_none(), "nothing is kept at first");
+    let whole = kept.put("zoom", t0, vec![5, 4, 3]);
+    let later = kept.get(&"zoom", t0 + KEPT_FOR - Duration::from_secs(1));
+    assert!(
+        Arc::ptr_eq(&whole, &later.unwrap()),
+        "the same list, not a new one"
+    );
+    // Another search's words are another list.
+    assert!(kept.get(&"light", t0).is_none());
+    // Past its time it is gone, and a first page makes it again in its place.
+    assert!(kept.get(&"zoom", t0 + KEPT_FOR).is_none());
+    let again = kept.put("zoom", t0 + KEPT_FOR, vec![1]);
+    assert_eq!(*kept.get(&"zoom", t0 + KEPT_FOR).unwrap(), vec![1]);
+    assert!(!Arc::ptr_eq(&whole, &again));
+    assert_eq!(
+        whole.len(),
+        3,
+        "a page being cut from the old one is not hurt"
+    );
+}
+
+#[test]
+fn only_a_few_searches_are_kept_and_the_oldest_goes_first() {
+    let t0 = Instant::now();
+    let mut kept: Kept<u32, u32> = Kept::new();
+    for key in 0..6 {
+        kept.put(key, t0 + Duration::from_secs(u64::from(key)), vec![key]);
+    }
+    let now = t0 + Duration::from_secs(10);
+    assert!(kept.get(&0, now).is_none() && kept.get(&1, now).is_none());
+    for key in 2..6 {
+        assert_eq!(*kept.get(&key, now).unwrap(), vec![key]);
+    }
 }
