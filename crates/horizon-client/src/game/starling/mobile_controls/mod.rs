@@ -471,11 +471,10 @@ impl Game<'_> {
         let b = HudBatch::new([w, h], self.settings.gui_scale_inputs());
         let [left, top, right, bottom] = self.hud_safe_insets(&b);
         let (wide, high) = (b.width - left - right, b.height - top - bottom);
-        // Raised moves the hotbar: it stands where it has been moved to.
-        let [shift_x, shift_y] = self
-            .raised_shift(horizon_client::raised::HOTBAR)
-            .map(|v| v as f32);
-        let area = [left + shift_x, top + shift_y, wide, high].map(|v| v * b.scale);
+        // The hotbar is sized where the game puts it, not where Raised has moved it to: it is as
+        // big wherever it stands. (Fitted where it was dragged, it grew and shrank with the
+        // buttons it came near, and a hotbar dragged about changed size under the finger.)
+        let area = [left, top, wide, high].map(|v| v * b.scale);
         // An iPhone's screen has 163 points to the inch, an iPad's 132 (the mini's 163 is near
         // enough): the sides of an iPad are nearer each other than a phone's.
         #[cfg(target_os = "ios")]
@@ -608,6 +607,7 @@ impl Game<'_> {
             self.mod_button_ready(&ADD_WAYPOINT),
         );
         let (hotbar_surface, hotbar_area, hotbar_gui, hotbar_per_mm) = self.big_hotbar_room(shown);
+        let hotbar_slide = self.raised_shift(horizon_client::raised::HOTBAR)[0] as f32;
         if in_menu {
             self.mobile.hotbar.cancel();
         }
@@ -632,6 +632,11 @@ impl Game<'_> {
         tc.viewport(width, height);
         tc.safe_insets(width, height, crate::android::safe_insets());
         tc.fit_big_hotbar(hotbar_surface, hotbar_area, hotbar_gui, hotbar_per_mm);
+        // The Inventory button that stands at the hotbar's end goes along when Raised moves the
+        // hotbar sideways.
+        if let Some(x) = tc.hotbar_fit.inventory_x.as_mut() {
+            *x = (*x + hotbar_slide * hotbar_gui / hotbar_surface[0].max(1.0)).clamp(0.0, 1.0);
+        }
         // The Control Hub's "Hotbar Size" shows the size the hotbar has, where one is drawn.
         self.mobile.ui.hotbar_slot_mm = (hotbar_per_mm > 0.0).then_some(tc.hotbar_fit.slot_mm);
         let flying = self.player.as_ref().is_some_and(|p| p.flying);
