@@ -982,6 +982,9 @@ impl Game<'_> {
                 b.width - left - right,
                 b.height - top - bottom,
                 zoom,
+                // What is under the hotbar, down to the screen's edge, is the margin the HUD keeps
+                // there (a little more for the finger's width).
+                bottom + 2.0,
                 in_hotbar,
                 sliding,
             )
