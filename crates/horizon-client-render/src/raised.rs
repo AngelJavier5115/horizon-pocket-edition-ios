@@ -664,7 +664,7 @@ impl Config {
         group
             .layers
             .iter()
-            .filter(|(other, layer)| other.as_str() == id || way(*layer) == own)
+            .filter(|(other, layer)| other.as_str() == id || way(layer) == own)
             .map(|(other, _)| other.clone())
             .collect()
     }
