@@ -20,13 +20,28 @@ use crate::hud_layout::GuiDraw;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// The config file's name, in the game's settings folder, as the mod's: Gson's pretty JSON.
 pub const FILE: &str = "raised.json";
 
-/// The most an offset slider goes to, in GUI pixels. (The mod's goes to the screen's size; a
-/// file may hold more, and it is used as it is.)
+/// The most an offset slider goes to before the screen's size is known, in GUI pixels. (The mod's
+/// goes to the screen's width and height, as `options_ui` has them; a file may hold more, and it
+/// is used as it is.)
 pub const OFFSET_MOST: i32 = 256;
+
+/// An offset slider's value as the mod's reads it: "OFF" at nothing, else the pixels and their
+/// share of the slider's end, the screen's size (`options.raised.offset`).
+pub fn offset_text(value: i32, most: i32) -> String {
+    let (value, most) = (value.clamp(0, most.max(1)), most.max(1));
+    if value == 0 {
+        "OFF".to_owned()
+    } else {
+        // `Math.ceil(value / size * 100)`, as floats, so a hair over a whole percent counts up.
+        let percent = (value as f32 / most as f32 * 100.0).ceil() as i32;
+        format!("{value}px ({percent}%)")
+    }
+}
 
 pub const HOTBAR: &str = "minecraft:hotbar";
 pub const CHAT: &str = "minecraft:chat";
@@ -187,15 +202,108 @@ pub const LAYERS: [LayerInfo; 12] = [
     },
 ];
 
-/// The layer's entry in the registry, by its id.
-pub fn layer_info(id: &str) -> Option<&'static LayerInfo> {
-    LAYERS.iter().find(|layer| layer.id == id)
+impl LayerInfo {
+    /// The namespace of its id: "minecraft" for the game's own layers, else a mod's.
+    pub fn namespace(&self) -> &'static str {
+        namespace_of(self.id)
+    }
 }
 
-/// The name a layer is shown by: the registry's, or a layer a file names that this game has no
-/// name for (a mod's).
+/// The namespace of a layer's id (`minecraft` when it has none).
+pub fn namespace_of(id: &str) -> &str {
+    id.split_once(':')
+        .map_or("minecraft", |(namespace, _)| namespace)
+}
+
+/// The layers the mods of this game registered, by id, kept once at start: what the mod's registry
+/// holds when other mods call `LayerRegistry.register`. Each is anchored to none until the player
+/// says otherwise, as `register(String)` makes it.
+static MOD_LAYERS: OnceLock<Vec<LayerInfo>> = OnceLock::new();
+
+/// Keeps the HUD layers (`<mod id>:<path>`) the game's mods registered, once at start, so the page
+/// lists each by its name and a group moves it on its own. The ids of the game's own layers and any
+/// repeated are left out.
+pub fn register_mod_layers<'a>(ids: impl IntoIterator<Item = &'a str>) {
+    let _ = MOD_LAYERS.set(mod_layer_infos(ids));
+}
+
+/// The mod's entries for `ids`, in its order (`Identifier.toString`, sorted).
+fn mod_layer_infos<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<LayerInfo> {
+    let mut ids: Vec<&str> = ids
+        .into_iter()
+        .filter(|id| namespace_of(id) != "minecraft" && id.split_once(':').is_some())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .map(|id| {
+            let path = id.split_once(':').map_or(id, |(_, path)| path);
+            LayerInfo {
+                id: keep(id),
+                name: keep(&parse_path(path)),
+                position: Position::None,
+            }
+        })
+        .collect()
+}
+
+/// Text kept for the life of the game: the few names the mods' layers have, made once.
+fn keep(text: &str) -> &'static str {
+    Box::leak(text.to_owned().into_boxed_str())
+}
+
+/// The layers the mods registered (`register_mod_layers`).
+pub fn mod_layers() -> &'static [LayerInfo] {
+    MOD_LAYERS.get().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// A mod layer's path as the list names it: `armor_status/bar` is "Armor Status Bar".
+fn parse_path(path: &str) -> String {
+    path.split(['_', '/', '-', '.'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut letters = word.chars();
+            match letters.next() {
+                Some(first) => first.to_uppercase().chain(letters).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A namespace as the page names it: `armor_status` is "Armor Status".
+pub fn namespace_name(namespace: &str) -> String {
+    parse_path(namespace)
+}
+
+/// The namespaces layers are listed under: the game's own, then each mod's, in order.
+pub fn layer_namespaces() -> Vec<&'static str> {
+    let mut namespaces = vec!["minecraft"];
+    for layer in mod_layers() {
+        let namespace = layer.namespace();
+        if !namespaces.contains(&namespace) {
+            namespaces.push(namespace);
+        }
+    }
+    namespaces
+}
+
+/// The layer's entry in the registry, by its id: the game's own layers, then the mods'.
+pub fn layer_info(id: &str) -> Option<&'static LayerInfo> {
+    LAYERS
+        .iter()
+        .chain(mod_layers())
+        .find(|layer| layer.id == id)
+}
+
+/// The name a layer is shown by: the registry's (a mod's with the mod after it), or a layer a
+/// file names that this game has no name for.
 pub fn layer_name(id: &str) -> String {
     match layer_info(id) {
+        Some(layer) if layer.namespace() != "minecraft" => {
+            format!("{} ({})", layer.name, layer.namespace())
+        }
         Some(layer) => layer.name.to_owned(),
         None => id.strip_prefix("minecraft:").unwrap_or(id).to_owned(),
     }
@@ -363,15 +471,11 @@ impl Config {
         self.groups.values().nth(index).map(|group| group.offset)
     }
 
-    /// Sets the x and the y of the group listed `index`th (no less than nothing, no more than
-    /// the slider's end: the files hold what they hold).
+    /// Sets the x and the y of the group listed `index`th (no less than nothing; the slider
+    /// keeps them within the screen: the files hold what they hold).
     pub fn set_offset_at(&mut self, index: usize, x: Option<i32>, y: Option<i32>) {
         if let Some(name) = self.name_at(index) {
-            self.set_offset(
-                &name,
-                x.map(|v| v.clamp(0, OFFSET_MOST)),
-                y.map(|v| v.clamp(0, OFFSET_MOST)),
-            );
+            self.set_offset(&name, x.map(|v| v.max(0)), y.map(|v| v.max(0)));
         }
     }
 
@@ -465,13 +569,22 @@ impl Config {
         layer.position = layer.position.cycle(back);
     }
 
-    /// The layers of the registry a group does not hold yet, in the registry's order.
+    /// The layers of the registry a group does not hold yet, in the registry's order: the game's
+    /// own, then the mods'.
     pub fn available_layers(&self, group: &str) -> Vec<&'static LayerInfo> {
         let held = self.groups.get(group);
         LAYERS
             .iter()
+            .chain(mod_layers())
             .filter(|layer| held.is_none_or(|group| !group.layers.contains_key(layer.id)))
             .collect()
+    }
+
+    /// Whether any group holds layer `id`.
+    pub fn holds(&self, id: &str) -> bool {
+        self.groups
+            .values()
+            .any(|group| group.layers.contains_key(id))
     }
 
     /// The config in the mod's file: Gson's pretty print, two spaces.
@@ -505,9 +618,16 @@ const SELECTION: &str = "hud/hotbar_selection";
 
 /// Mends the selection indicator in the hotbar's `draws` (`HudMixin.patchHotbarSelector` and
 /// `replaceHotbarSelector*`): with `square` (a pack brought `raised:hud/hotbar_selection`) the
-/// square sprite takes its place; otherwise the sprite's top row is drawn once more under it, which
-/// is what the missing 24th row is.
-pub fn mend_selection(draws: &mut Vec<GuiDraw>, how: SelectionIndicator, square: bool) {
+/// square sprite takes its place wherever the hotbar is, as the mod's does; otherwise, once
+/// the hotbar is `lifted` (the row it lacks was under the screen's edge before), the sprite's top
+/// row is drawn once more under it, which is what the missing 24th row is. (The mod's Replace with
+/// no such sprite draws a missing texture; this draws the patch, the sprite that is there.)
+pub fn mend_selection(
+    draws: &mut Vec<GuiDraw>,
+    how: SelectionIndicator,
+    square: bool,
+    lifted: bool,
+) {
     if how == SelectionIndicator::None {
         return;
     }
@@ -546,7 +666,11 @@ pub fn mend_selection(draws: &mut Vec<GuiDraw>, how: SelectionIndicator, square:
         return;
     }
     // The row under the sprite: its top row, as the mod's `innerBlit` of the topmost pixels,
-    // vertically mirrored (one row is the same flipped).
+    // vertically mirrored (one row is the same flipped). Where the hotbar is, that row is off the
+    // screen, as the mod draws it; here the screen has a margin there, so it is left out.
+    if !lifted {
+        return;
+    }
     draws.insert(
         at + 1,
         GuiDraw::Sprite {
@@ -664,6 +788,56 @@ mod tests {
                 .iter()
                 .any(|l| l.id == BOSSBAR)
         );
+    }
+
+    #[test]
+    fn an_offset_reads_as_the_mods_slider_does() {
+        assert_eq!(offset_text(0, 427), "OFF");
+        assert_eq!(offset_text(-5, 240), "OFF");
+        // Its share is rounded up, as `Math.ceil` does.
+        assert_eq!(offset_text(2, 240), "2px (1%)");
+        assert_eq!(offset_text(120, 240), "120px (50%)");
+        assert_eq!(offset_text(240, 240), "240px (100%)");
+        // Past the screen's size it reads as the end.
+        assert_eq!(offset_text(900, 240), "240px (100%)");
+    }
+
+    #[test]
+    fn a_mods_layers_are_named_and_listed_by_mod_in_the_mods_order() {
+        let layers = mod_layer_infos([
+            "compass:shadow",
+            "armor_status:armor/bar",
+            "minecraft:hotbar",
+            "nonsense",
+            "compass:bar",
+            "compass:bar",
+        ]);
+        let ids: Vec<_> = layers.iter().map(|layer| layer.id).collect();
+        assert_eq!(
+            ids,
+            ["armor_status:armor/bar", "compass:bar", "compass:shadow"]
+        );
+        let names: Vec<_> = layers.iter().map(|layer| layer.name).collect();
+        assert_eq!(names, ["Armor Bar", "Bar", "Shadow"]);
+        assert!(layers.iter().all(|layer| layer.position == Position::None));
+        assert_eq!(layers[0].namespace(), "armor_status");
+        assert_eq!(namespace_name("armor_status"), "Armor Status");
+        assert_eq!(namespace_of("hotbar"), "minecraft");
+        assert_eq!(namespace_of("compass:bar"), "compass");
+        // The game's own layers keep their names.
+        assert_eq!(layer_name(HOTBAR), "Hotbar");
+        assert_eq!(layer_name("minecraft:made_up"), "made_up");
+    }
+
+    #[test]
+    fn a_config_knows_which_layers_its_groups_hold() {
+        let mut config = Config::default();
+        assert!(config.holds(HOTBAR));
+        assert!(!config.holds("compass:bar"));
+        config.add_layer("Default", "compass:bar");
+        assert!(config.holds("compass:bar"));
+        config.remove_layer("Default", "compass:bar");
+        assert!(!config.holds("compass:bar"));
     }
 
     #[test]
@@ -795,12 +969,12 @@ mod tests {
         };
         // As vanilla has it.
         let mut draws = hotbar();
-        mend_selection(&mut draws, SelectionIndicator::None, true);
+        mend_selection(&mut draws, SelectionIndicator::None, true, true);
         assert_eq!(draws, hotbar());
         // Patched: the top row once more, in the row below the sprite.
         for how in [SelectionIndicator::Patch, SelectionIndicator::Auto] {
             let mut draws = hotbar();
-            mend_selection(&mut draws, how, false);
+            mend_selection(&mut draws, how, false, true);
             assert_eq!(draws.len(), 3, "{how:?}");
             let GuiDraw::Sprite {
                 sprite,
@@ -823,7 +997,7 @@ mod tests {
         // A pack's square one takes the vanilla one's place, a row taller; Patch ignores it.
         for how in [SelectionIndicator::Replace, SelectionIndicator::Auto] {
             let mut draws = hotbar();
-            mend_selection(&mut draws, how, true);
+            mend_selection(&mut draws, how, true, true);
             assert_eq!(draws.len(), 2, "{how:?}");
             let GuiDraw::Blit {
                 texture,
@@ -843,15 +1017,49 @@ mod tests {
             );
         }
         let mut draws = hotbar();
-        mend_selection(&mut draws, SelectionIndicator::Patch, true);
+        mend_selection(&mut draws, SelectionIndicator::Patch, true, true);
         assert_eq!(draws.len(), 3);
         // Replace with no square one to use is the patch.
         let mut draws = hotbar();
-        mend_selection(&mut draws, SelectionIndicator::Replace, false);
+        mend_selection(&mut draws, SelectionIndicator::Replace, false, true);
         assert_eq!(draws.len(), 3);
         // A hotbar without a selection (a spectator's) is left as it is.
         let mut draws = vec![sprite("hud/hotbar", 100, 218, 182, 22)];
-        mend_selection(&mut draws, SelectionIndicator::Patch, false);
+        mend_selection(&mut draws, SelectionIndicator::Patch, false, true);
         assert_eq!(draws.len(), 1);
+    }
+
+    #[test]
+    fn a_packs_square_indicator_is_used_where_the_hotbar_is_too() {
+        let hotbar = || {
+            vec![
+                sprite("hud/hotbar", 100, 218, 182, 22),
+                sprite("hud/hotbar_selection", 99, 217, 24, 23),
+            ]
+        };
+        // Not lifted: the square one still takes the sprite's place, as the mod's does.
+        for how in [SelectionIndicator::Replace, SelectionIndicator::Auto] {
+            let mut draws = hotbar();
+            mend_selection(&mut draws, how, true, false);
+            assert_eq!(draws.len(), 2, "{how:?}");
+            let GuiDraw::Blit { texture, h, .. } = &draws[1] else {
+                panic!("a blit");
+            };
+            assert_eq!((&**texture, *h), (SQUARE_SPRITE_KEY, 24), "{how:?}");
+        }
+        // Not lifted, the row the sprite lacks is under the screen's edge: nothing to mend.
+        for how in [
+            SelectionIndicator::Patch,
+            SelectionIndicator::Replace,
+            SelectionIndicator::Auto,
+        ] {
+            let mut draws = hotbar();
+            mend_selection(&mut draws, how, false, false);
+            assert_eq!(draws, hotbar(), "{how:?}");
+        }
+        // Patch ignores the pack's sprite, lifted or not.
+        let mut draws = hotbar();
+        mend_selection(&mut draws, SelectionIndicator::Patch, true, false);
+        assert_eq!(draws, hotbar());
     }
 }

@@ -277,8 +277,8 @@ impl Opt {
             Opt::TouchBigHotbar => "Bigger hotbar",
             Opt::TouchHotbarSize => "Hotbar size",
             Opt::TouchHotbarMagnifier => "Hotbar magnifier",
-            Opt::RaisedX(_) => "Offset X",
-            Opt::RaisedY(_) => "Offset Y",
+            Opt::RaisedX(..) => "Offset X",
+            Opt::RaisedY(..) => "Offset Y",
             Opt::RaisedIndicator => "Selection indicator",
             Opt::TouchSoundOnSilent => "Play sound on silent",
             Opt::TouchPlaceOneWay => "Hold Use builds one way",
@@ -470,15 +470,15 @@ impl Opt {
                 let [least, most] = crate::android_controls::pocket::SLOT_MM_RANGE;
                 unit(s.touch.hotbar_mm, least, most)
             }
-            Opt::RaisedX(i) => unit(
-                s.raised.offset_at(i).map_or(0, |o| o.x) as f32,
+            Opt::RaisedX(i, most) => unit(
+                s.raised.offset_at(i).map_or(0, |o| o.x).min(most) as f32,
                 0.0,
-                crate::raised::OFFSET_MOST as f32,
+                most.max(1) as f32,
             ),
-            Opt::RaisedY(i) => unit(
-                s.raised.offset_at(i).map_or(0, |o| o.y) as f32,
+            Opt::RaisedY(i, most) => unit(
+                s.raised.offset_at(i).map_or(0, |o| o.y).min(most) as f32,
                 0.0,
-                crate::raised::OFFSET_MOST as f32,
+                most.max(1) as f32,
             ),
             Opt::TouchHitboxScale => {
                 let [least, most] = crate::android_controls::wide_hits::SCALE_RANGE;
@@ -623,7 +623,7 @@ impl Opt {
             Opt::PadTriggerThreshold => Some(80),
             Opt::SprintWindow => Some(10),
             // Whole pixels, as the offsets are.
-            Opt::RaisedX(_) | Opt::RaisedY(_) => Some(crate::raised::OFFSET_MOST as u32),
+            Opt::RaisedX(_, most) | Opt::RaisedY(_, most) => Some(most.max(1) as u32),
             _ => None,
         }
     }
@@ -739,8 +739,14 @@ impl Opt {
             Opt::TouchHoldAttack => Some(if s.touch.hold_attack { "ON" } else { "OFF" }.into()),
             Opt::TouchBigHotbar => Some(if s.touch.big_hotbar { "ON" } else { "OFF" }.into()),
             Opt::TouchHotbarSize => Some(format!("{:.1} mm slots", s.touch.hotbar_mm)),
-            Opt::RaisedX(i) => Some(format!("{} px", s.raised.offset_at(i).map_or(0, |o| o.x))),
-            Opt::RaisedY(i) => Some(format!("{} px", s.raised.offset_at(i).map_or(0, |o| o.y))),
+            Opt::RaisedX(i, most) => Some(crate::raised::offset_text(
+                s.raised.offset_at(i).map_or(0, |o| o.x),
+                most,
+            )),
+            Opt::RaisedY(i, most) => Some(crate::raised::offset_text(
+                s.raised.offset_at(i).map_or(0, |o| o.y),
+                most,
+            )),
             Opt::RaisedIndicator => Some(s.raised.settings.selection_indicator.name().into()),
             Opt::TouchHotbarMagnifier => Some(
                 if s.touch.hotbar_magnifier {
@@ -1275,13 +1281,13 @@ impl Opt {
                 // The size is the bigger hotbar's: asking for one turns it on.
                 s.touch.big_hotbar = true;
             }
-            Opt::RaisedX(i) => {
-                let x = (v * crate::raised::OFFSET_MOST as f32).round() as i32;
-                s.raised.set_offset_at(i, Some(x), None);
+            Opt::RaisedX(i, most) => {
+                let x = (v * most.max(1) as f32).round() as i32;
+                s.raised.set_offset_at(i, Some(x.min(most)), None);
             }
-            Opt::RaisedY(i) => {
-                let y = (v * crate::raised::OFFSET_MOST as f32).round() as i32;
-                s.raised.set_offset_at(i, None, Some(y));
+            Opt::RaisedY(i, most) => {
+                let y = (v * most.max(1) as f32).round() as i32;
+                s.raised.set_offset_at(i, None, Some(y.min(most)));
             }
             Opt::TouchHitboxScale => {
                 // In steps of 5%, so the slider's low end is exactly the game's own hitboxes.
@@ -2323,6 +2329,8 @@ pub(crate) enum RaisedAct {
     RemoveLayer(String),
     /// A layer the group does not hold yet goes in.
     AddLayer(String),
+    /// Show the layers of the mod listed after the one shown, or the one before, round the list.
+    Namespace(bool),
     /// Everything as the mod has it when it is first installed.
     Reset,
 }
@@ -2623,6 +2631,14 @@ pub struct OptionsUi {
     custom_send: ui::EditBox,
     /// The group of Raised's page shows: its place in the list of groups (`raised_shown`).
     raised_group: usize,
+    /// The box on Raised's page that holds the name of the group shown, as it is typed in.
+    raised_name: ui::EditBox,
+    /// The group the box renames while it has the focus: the name it had when it took it.
+    raised_naming: Option<String>,
+    /// The namespace whose layers "Add a layer" lists: its place in `raised::layer_namespaces`.
+    raised_namespace: usize,
+    /// The size the page was last laid out at (GUI pixels): the offsets go up to it.
+    layout_size: (f32, f32),
     /// The custom button on its page came from the touch editor's Add, and goes back there.
     back_to_editor: bool,
     /// The canvas of a custom button's image.
@@ -2817,6 +2833,9 @@ impl Default for OptionsUi {
         let mut custom_send = ui::EditBox::new(0.0, 0.0, 310.0, 20.0);
         custom_send.max_length = 256;
         custom_send.focused = false;
+        let mut raised_name = ui::EditBox::new(0.0, 0.0, 310.0, 20.0);
+        raised_name.max_length = 32;
+        raised_name.focused = false;
         Self {
             frame_draw: None,
             stack: vec![Page::Main],
@@ -2839,6 +2858,10 @@ impl Default for OptionsUi {
             settings_search,
             custom_send,
             raised_group: 0,
+            raised_name,
+            raised_naming: None,
+            raised_namespace: 0,
+            layout_size: (0.0, 0.0),
             back_to_editor: false,
             painter: Painter::default(),
             mod_browser: Default::default(),
@@ -3136,6 +3159,8 @@ enum Row {
     Field,
     /// What a custom button sends.
     SendField,
+    /// The name of the group Raised's page shows.
+    RaisedField,
     /// A row of icons to pick.
     Icons(Vec<Widget>),
     /// A custom button's canvas, drawn by the page itself (`painter`).
@@ -3472,7 +3497,7 @@ fn pairs(opts: &[Opt]) -> Vec<Row> {
 /// (`OptionsUi::focused_text`).
 pub struct FocusedText {
     /// Which field: 0 the language search, 1 the settings search, 2 the pack search, 3 Skin
-    /// Customization's name, 4 a custom button's text.
+    /// Customization's name, 4 a custom button's text, 5 the name of a Raised group.
     pub index: usize,
     /// It searches a list.
     pub search: bool,
@@ -3519,6 +3544,7 @@ impl OptionsUi {
                 .is_some_and(|p| p.search_focused()),
             Page::Skin => self.profile_name.is_none() && self.skin.name.focused,
             Page::CustomButton(_) => self.custom_send.focused,
+            Page::Raised => self.raised_name.focused,
             _ => self.settings_search_active(),
         }
     }
@@ -3532,6 +3558,7 @@ impl OptionsUi {
             Page::Packs => self.pack_screen.as_ref().is_some_and(|p| p.search_at(x, y)),
             Page::Skin => self.profile_name.is_none() && on(&self.skin.name),
             Page::CustomButton(_) => on(&self.custom_send),
+            Page::Raised => on(&self.raised_name),
             _ => self.settings_search_active() && on(&self.settings_search),
         }
     }
@@ -3550,6 +3577,7 @@ impl OptionsUi {
             }
             Page::Skin => (3, edit(&self.skin.name)),
             Page::CustomButton(_) => (4, edit(&self.custom_send)),
+            Page::Raised => (5, edit(&self.raised_name)),
             _ => (1, edit(&self.settings_search)),
         };
         Some(FocusedText {
@@ -3592,6 +3620,7 @@ impl OptionsUi {
             Page::Language => &mut self.language_search,
             Page::Skin => &mut self.skin.name,
             Page::CustomButton(_) => &mut self.custom_send,
+            Page::Raised => &mut self.raised_name,
             _ => &mut self.settings_search,
         };
         let changed = value != edit.value;
@@ -3600,7 +3629,7 @@ impl OptionsUi {
         }
         edit.set_cursor(anchor, false);
         edit.set_cursor(cursor, true);
-        if changed && !matches!(page, Page::Skin | Page::CustomButton(_)) {
+        if changed && !matches!(page, Page::Skin | Page::CustomButton(_) | Page::Raised) {
             self.scroll = 0.0;
         }
     }
@@ -5373,6 +5402,18 @@ impl OptionsUi {
         self.raised_group
             .min(s.raised.groups.len().saturating_sub(1))
     }
+    /// The most Raised's two offset sliders go to: the GUI's width and height in pixels (the
+    /// mod's `width` and `height`), `OFFSET_MOST` before the screen's size is known.
+    fn raised_most(&self) -> (i32, i32) {
+        let side = |v: f32| {
+            if v >= 1.0 {
+                v.floor() as i32
+            } else {
+                crate::raised::OFFSET_MOST
+            }
+        };
+        (side(self.layout_size.0), side(self.layout_size.1))
+    }
     /// Raised's page (`raised.rs`, after the mod's own screens): the group shown with its two
     /// offsets, its layers and the position of each, the layers it does not hold yet, the groups,
     /// and the selection indicator.
@@ -5392,13 +5433,20 @@ impl OptionsUi {
             Some(name) => {
                 let count = raised.groups.len();
                 rows.push(Row::Title(format!("{name} ({} of {count})", at + 1)));
+                rows.push(Row::Note("Tap the name to rename the group".into()));
+                rows.push(Row::RaisedField);
                 if count > 1 {
                     rows.push(Row::Buttons(
                         act("Previous group", RaisedAct::Group(false)),
                         Some(act("Next group", RaisedAct::Group(true))),
                     ));
                 }
-                rows.push(Row::Pair(Opt::RaisedX(at), Some(Opt::RaisedY(at))));
+                // The sliders go to the screen's size, as the mod's: its width and its height.
+                let (most_x, most_y) = self.raised_most();
+                rows.push(Row::Pair(
+                    Opt::RaisedX(at, most_x),
+                    Some(Opt::RaisedY(at, most_y)),
+                ));
                 rows.push(Row::Header("Layers in this group"));
                 let group = &raised.groups[&name];
                 if group.layers.is_empty() {
@@ -5419,17 +5467,41 @@ impl OptionsUi {
                 let free = raised.available_layers(&name);
                 if !free.is_empty() {
                     rows.push(Row::Header("Add a layer"));
+                    // The layers are listed a mod at a time, as the mod's own screen does.
+                    let namespaces = crate::raised::layer_namespaces();
+                    let namespace = namespaces[self.raised_namespace.min(namespaces.len() - 1)];
+                    if namespaces.len() > 1 {
+                        rows.push(Row::Title(format!(
+                            "Layers from {}",
+                            crate::raised::namespace_name(namespace)
+                        )));
+                        rows.push(Row::Buttons(
+                            act("Previous mod", RaisedAct::Namespace(false)),
+                            Some(act("Next mod", RaisedAct::Namespace(true))),
+                        ));
+                    }
+                    let here: Vec<_> = free
+                        .into_iter()
+                        .filter(|layer| layer.namespace() == namespace)
+                        .collect();
+                    if here.is_empty() {
+                        rows.push(Row::Paragraph(
+                            "Every layer from here is in this group.".into(),
+                        ));
+                    }
                     let add = |layer: &crate::raised::LayerInfo| {
                         act(layer.name, RaisedAct::AddLayer(layer.id.to_owned()))
                     };
-                    for pair in free.chunks(2) {
+                    for pair in here.chunks(2) {
                         rows.push(Row::Buttons(add(pair[0]), pair.get(1).copied().map(add)));
                     }
-                    rows.push(Row::Paragraph(
-                        "The hotbar also moves the health, armor, food and air rows, the \
-                         experience bar and the held item's name."
-                            .into(),
-                    ));
+                    if here.iter().any(|layer| layer.id == crate::raised::HOTBAR) {
+                        rows.push(Row::Paragraph(
+                            "The hotbar also moves the health, armor, food and air rows, the \
+                             experience bar and the held item's name."
+                                .into(),
+                        ));
+                    }
                 }
                 rows.push(Row::Header("Groups"));
                 rows.push(Row::Buttons(
@@ -5464,6 +5536,25 @@ impl OptionsUi {
         ));
         rows
     }
+    /// Keeps the name typed in the box on Raised's page for the group it was renaming, and leaves
+    /// the box. A name the mod refuses (empty, or another group's) is put back as it was.
+    fn raised_commit_name(&mut self, s: &mut Settings) -> Vec<Event> {
+        self.raised_name.focused = false;
+        let Some(from) = self.raised_naming.take() else {
+            return Vec::new();
+        };
+        let to = self.raised_name.value.trim().to_owned();
+        self.relayout();
+        if to == from || !s.raised.rename_group(&from, &to) {
+            self.raised_name.set_value(&from);
+            return Vec::new();
+        }
+        // The groups are listed by name: the one renamed is where its new name puts it.
+        if let Some(at) = s.raised.names().iter().position(|name| *name == to) {
+            self.raised_group = at;
+        }
+        vec![Event::Changed]
+    }
     /// A button of Raised's page (`raised_rows`).
     fn raised_act(&mut self, s: &mut Settings, act: &RaisedAct) -> Vec<Event> {
         let shown = self.raised_shown(s);
@@ -5472,6 +5563,15 @@ impl OptionsUi {
             (RaisedAct::Group(next), _) => {
                 let count = s.raised.groups.len().max(1);
                 self.raised_group = if *next {
+                    (shown + 1) % count
+                } else {
+                    (shown + count - 1) % count
+                };
+            }
+            (RaisedAct::Namespace(next), _) => {
+                let count = crate::raised::layer_namespaces().len().max(1);
+                let shown = self.raised_namespace.min(count - 1);
+                self.raised_namespace = if *next {
                     (shown + 1) % count
                 } else {
                     (shown + count - 1) % count
@@ -5892,6 +5992,26 @@ impl OptionsUi {
                 return events;
             }
             field.focused = false;
+        }
+        if !drag && !right && self.page() == Page::Raised {
+            let shown = s.raised.name_at(self.raised_shown(s));
+            let field = &mut self.raised_name;
+            if ui::hovered((x, y), field.x, field.y, field.width, field.height)
+                && y >= top
+                && y < bottom
+            {
+                if !field.focused {
+                    field.reset_blink();
+                    self.raised_naming = shown;
+                }
+                field.focused = true;
+                field.click(atlas, x, false, false);
+                return events;
+            }
+            // A press anywhere else leaves the box, with the name it holds.
+            if field.focused {
+                events.extend(self.raised_commit_name(s));
+            }
         }
         if !drag && self.page() == Page::Language {
             let search = &mut self.language_search;
@@ -6753,6 +6873,10 @@ impl OptionsUi {
             Page::Skin if self.profile_name.is_none() && self.skin.name.focused => {
                 self.commit_name()
             }
+            // Leaving with the name box focused keeps the name it holds.
+            Page::Raised if self.raised_name.focused => {
+                events.extend(self.raised_commit_name(s));
+            }
             // Done keeps a canvas that changed: the file, the atlas's slot, and the button's look.
             Page::CustomDraw(id) => {
                 if std::mem::take(&mut self.painter.dirty) {
@@ -6875,6 +6999,8 @@ impl OptionsUi {
             self.skin.name.insert_text(text);
         } else if matches!(self.page(), Page::CustomButton(_)) && self.custom_send.focused {
             self.custom_send.insert_text(text);
+        } else if self.page() == Page::Raised && self.raised_name.focused {
+            self.raised_name.insert_text(text);
         }
     }
     /// Ctrl+A/C/V/X in the language or pack search box; false when neither
@@ -6930,6 +7056,10 @@ impl OptionsUi {
         }
         if matches!(self.page(), Page::CustomButton(_)) && self.custom_send.focused {
             self.custom_send.shortcut(shortcut, clipboard);
+            return true;
+        }
+        if self.page() == Page::Raised && self.raised_name.focused {
+            self.raised_name.shortcut(shortcut, clipboard);
             return true;
         }
         false
@@ -7205,6 +7335,21 @@ impl OptionsUi {
                 field.focused = false;
                 return Vec::new();
             }
+            if !field.key(key, false, false)
+                && let Some(t) = text
+            {
+                let typed: String = t.chars().filter(|c| !c.is_control()).collect();
+                if !typed.is_empty() {
+                    field.insert_text(&typed);
+                }
+            }
+            field.reset_blink();
+        } else if self.page() == Page::Raised && self.raised_name.focused {
+            // Enter (the on-screen keyboard's Done) keeps the name and leaves the box.
+            if matches!(key, K::Enter | K::NumpadEnter) {
+                return self.raised_commit_name(s);
+            }
+            let field = &mut self.raised_name;
             if !field.key(key, false, false)
                 && let Some(t) = text
             {
@@ -12195,6 +12340,122 @@ mod tests {
         assert!(s.extras.music_off.is_empty());
     }
 
+    /// Raised's page names a group in a box, and lists each mod's layers by themselves.
+    #[test]
+    fn the_raised_page_renames_a_group_and_lists_each_mods_layers() {
+        use crate::raised::{CHAT, HOTBAR, Position};
+        use winit::keyboard::KeyCode;
+        let atlas = atlas();
+        let size = (960.0, 1400.0);
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.show(Page::Raised);
+        // The mods' layers, as `gui_layers::register` hands them to the page at start.
+        let layers = ["compass:bar", "compass:shadow", "armor_status:armor"];
+        crate::raised::register_mod_layers(layers);
+        let acts = |ui: &mut OptionsUi, s: &Settings| -> Vec<Act> {
+            let (widgets, ..) = ui.layout(s, size.0, size.1);
+            widgets
+                .into_iter()
+                .filter_map(|w| match w.kind {
+                    WKind::Button { act, .. } => Some(act),
+                    _ => None,
+                })
+                .collect()
+        };
+        let press = |ui: &mut OptionsUi, s: &mut Settings, act: RaisedAct| {
+            let want = Act::Raised(act);
+            let (widgets, ..) = ui.layout(s, size.0, size.1);
+            let w = widgets
+                .into_iter()
+                .find(|w| matches!(&w.kind, WKind::Button { act, .. } if *act == want))
+                .unwrap_or_else(|| panic!("a button for {want:?}"));
+            ui.click(
+                s,
+                &atlas,
+                w.x + w.w / 2.0,
+                w.y + w.h / 2.0,
+                size,
+                [854, 480],
+                false,
+                false,
+            );
+        };
+        let add = |id: &str| Act::Raised(RaisedAct::AddLayer(id.into()));
+        // The game's own layers come first, a mod's after "Next mod", in the mods' order.
+        let listed = acts(&mut ui, &s);
+        assert!(listed.contains(&add(CHAT)));
+        assert!(!listed.contains(&add("compass:bar")));
+        assert!(listed.contains(&Act::Raised(RaisedAct::Namespace(true))));
+        press(&mut ui, &mut s, RaisedAct::Namespace(true));
+        let listed = acts(&mut ui, &s);
+        assert!(listed.contains(&add("armor_status:armor")));
+        assert!(!listed.contains(&add(CHAT)));
+        assert!(!listed.contains(&add("compass:bar")));
+        press(&mut ui, &mut s, RaisedAct::Namespace(true));
+        let listed = acts(&mut ui, &s);
+        assert!(listed.contains(&add("compass:bar")));
+        assert!(listed.contains(&add("compass:shadow")));
+        // "Previous mod" goes back, and round from the first to the last.
+        press(&mut ui, &mut s, RaisedAct::Namespace(false));
+        assert!(acts(&mut ui, &s).contains(&add("armor_status:armor")));
+        press(&mut ui, &mut s, RaisedAct::Namespace(false));
+        press(&mut ui, &mut s, RaisedAct::Namespace(false));
+        assert!(acts(&mut ui, &s).contains(&add("compass:bar")));
+        // A mod's layer put in is its own: it stays where it is until its group moves it.
+        press(&mut ui, &mut s, RaisedAct::AddLayer("compass:bar".into()));
+        assert_eq!(
+            s.raised.groups["Default"].layers["compass:bar"].position,
+            Position::None
+        );
+        assert!(s.raised.holds("compass:bar"));
+        assert!(!acts(&mut ui, &s).contains(&add("compass:bar")));
+        assert_eq!(crate::raised::layer_name("compass:bar"), "Bar (compass)");
+        let bar = "compass:bar";
+        s.raised.set_position("Default", bar, Position::Bottom);
+        assert_eq!(s.raised.shift(bar), [0, -2]);
+
+        // The group's name is a box: tap it, type, Enter.
+        let focus = |ui: &mut OptionsUi, s: &mut Settings| {
+            ui.layout(s, size.0, size.1);
+            let (x, y) = (ui.raised_name.x + 5.0, ui.raised_name.y + 5.0);
+            ui.click(s, &atlas, x, y, size, [854, 480], false, false);
+            assert!(ui.text_focused());
+            assert_eq!(ui.focused_text().map(|text| text.index), Some(5));
+        };
+        focus(&mut ui, &mut s);
+        ui.raised_name.set_value("");
+        ui.type_text(&atlas, "Mine");
+        let events = ui.key(&mut s, &atlas, KeyCode::Enter, None);
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(s.raised.names(), ["Mine"]);
+        let renamed = &s.raised.groups["Mine"];
+        assert!(renamed.layers.contains_key(HOTBAR), "its layers go with it");
+        assert!(!ui.text_focused());
+        ui.layout(&s, size.0, size.1);
+        assert_eq!(ui.raised_name.value, "Mine", "the box shows the name it has");
+        // A name another group has, or none, is refused, and the box goes back to the name.
+        press(&mut ui, &mut s, RaisedAct::AddGroup);
+        assert_eq!(s.raised.names(), ["Group", "Mine"]);
+        assert_eq!(ui.raised_shown(&s), 0);
+        for refused in ["Mine", "  "] {
+            focus(&mut ui, &mut s);
+            ui.raised_name.set_value(refused);
+            let events = ui.key(&mut s, &atlas, KeyCode::Enter, None);
+            assert!(events.is_empty(), "{refused:?}");
+            assert_eq!(s.raised.names(), ["Group", "Mine"], "{refused:?}");
+            assert_eq!(ui.raised_name.value, "Group", "{refused:?}");
+        }
+        // Leaving the page with the box focused keeps what it holds, and the page shows the
+        // group where its new name puts it in the list.
+        focus(&mut ui, &mut s);
+        ui.raised_name.set_value("Zed");
+        let events = ui.back(&mut s);
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(s.raised.names(), ["Mine", "Zed"]);
+        assert_eq!(ui.raised_shown(&s), 1);
+    }
+
     /// Raised's page: groups added, shown one at a time and taken away, layers put in and out,
     /// a layer's position gone through, the offsets and the selection indicator set, and all of
     /// it put back.
@@ -12266,18 +12527,36 @@ mod tests {
         press(&mut ui, &mut s, RaisedAct::Group(false));
         assert_eq!(ui.raised_shown(&s), 1, "and back");
         // The offsets of the group shown are the sliders'.
-        Opt::RaisedX(1).set_slider(&mut s, 0.5);
-        Opt::RaisedY(1).set_slider(&mut s, 1.0);
+        // Each goes to the screen's size: the width and the height the page was laid out at.
+        let (most_x, most_y) = ui.raised_most();
+        assert_eq!((most_x, most_y), (960, 1400));
+        Opt::RaisedX(1, most_x).set_slider(&mut s, 0.5);
+        Opt::RaisedY(1, most_y).set_slider(&mut s, 1.0);
         let offset = s.raised.offset_at(1).unwrap();
-        assert_eq!((offset.x, offset.y), (128, 256));
+        assert_eq!((offset.x, offset.y), (480, 1400));
         assert_eq!(
             s.raised.offset_at(0).unwrap().y,
             2,
             "the other is as it was"
         );
-        assert!(Opt::RaisedX(1).label(&s).plain().contains("128 px"));
-        assert_eq!(Opt::RaisedY(1).slider_position(&s), Some(1.0));
-        assert_eq!(s.raised.shift(CHAT), [128, -256]);
+        // As the mod's: nothing is "OFF"; a value is its pixels and its share of the screen.
+        assert_eq!(
+            Opt::RaisedX(1, most_x).label(&s).plain(),
+            "Offset X: 480px (50%)"
+        );
+        assert_eq!(
+            Opt::RaisedY(1, most_y).label(&s).plain(),
+            "Offset Y: 1400px (100%)"
+        );
+        assert_eq!(Opt::RaisedX(0, most_x).label(&s).plain(), "Offset X: OFF");
+        assert_eq!(Opt::RaisedY(1, most_y).slider_position(&s), Some(1.0));
+        // A screen that is smaller than the value: the slider is at its end and shows its end.
+        assert_eq!(Opt::RaisedY(1, 120).slider_position(&s), Some(1.0));
+        assert_eq!(
+            Opt::RaisedY(1, 120).label(&s).plain(),
+            "Offset Y: 120px (100%)"
+        );
+        assert_eq!(s.raised.shift(CHAT), [480, -1400]);
         // A group taken away takes its layers' move with it; the page shows one that is left.
         press(&mut ui, &mut s, RaisedAct::RemoveGroup);
         assert_eq!(s.raised.names(), ["Default"]);

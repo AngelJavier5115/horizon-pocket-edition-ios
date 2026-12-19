@@ -629,6 +629,13 @@ impl OptionsUi {
             }
             self.custom_send = field;
         }
+        if self.page() == Page::Raised {
+            let mut field = self.raised_name.clone();
+            if field.y >= top && field.y + field.height <= bottom {
+                field.draw(batch, atlas, None);
+            }
+            self.raised_name = field;
+        }
         if matches!(self.page(), Page::CustomDraw(_)) {
             self.painter.draw(batch, atlas);
         }

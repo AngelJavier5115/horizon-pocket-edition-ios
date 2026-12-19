@@ -60,6 +60,26 @@ impl Game<'_> {
         }
     }
 
+    /// By how much Raised moves the HUD layer a mod registered, `id` (`<mod id>:<path>`): as the
+    /// groups that hold it say, and, when none does, as its "unknown" layer, where the mod puts
+    /// the layers it was not told of.
+    pub(in crate::game) fn raised_mod_layer_shift(&self, id: &str) -> [i32; 2] {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let raised = &self.settings.raised;
+            if raised.holds(id) {
+                raised.shift(id)
+            } else {
+                raised.shift(horizon_client::raised::UNKNOWN)
+            }
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = id;
+            [0, 0]
+        }
+    }
+
     /// Draws with `draw`, then moves what it drew by what Raised gives layer `id`.
     pub(in crate::game) fn raised_layer<R>(
         &mut self,
@@ -77,8 +97,9 @@ impl Game<'_> {
         drawn
     }
 
-    /// Mends the hotbar's selection indicator once Raised has lifted the hotbar: the vanilla
-    /// sprite is a row short of its frame, a row that was below the screen's edge until now
+    /// Mends the hotbar's selection indicator: a pack's square sprite takes the vanilla one's
+    /// place, and once Raised has lifted the hotbar the vanilla sprite gets the row it is short
+    /// of, a row that was below the screen's edge until now
     /// (`horizon_client::raised::mend_selection`).
     pub(in crate::game) fn raised_mend_hotbar(
         &self,
@@ -87,17 +108,15 @@ impl Game<'_> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let raised = &self.settings.raised;
-            if raised.shift(horizon_client::raised::HOTBAR)[1] < 0 {
+            let how = raised.settings.selection_indicator;
+            if how != horizon_client::raised::SelectionIndicator::None {
+                let lifted = raised.shift(horizon_client::raised::HOTBAR)[1] < 0;
                 let square = self
                     .gui
                     .atlas
                     .sprites
                     .contains_key(horizon_client::raised::SQUARE_SPRITE_KEY);
-                horizon_client::raised::mend_selection(
-                    draws,
-                    raised.settings.selection_indicator,
-                    square,
-                );
+                horizon_client::raised::mend_selection(draws, how, square, lifted);
             }
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
