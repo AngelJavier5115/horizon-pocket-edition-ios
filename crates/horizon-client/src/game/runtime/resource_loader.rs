@@ -266,6 +266,10 @@ pub(super) fn run_loading(
     #[cfg(not(target_os = "android"))]
     let setup = setup::Setup::default();
     let progress = Progress::new();
+    // Game files not laid out (a first start, or the first after an update that brought other
+    // tables: `retire_other_tables` took their manifest) are laid out by the setup, whose screen
+    // the loader's failure brings: no early title first, which that screen would take away.
+    let prepared = vanilla_root.join("horizon-resources.json").is_file();
     let waiting_for_choice = setup.onboarding_visible();
     let (receiver, loader) = if waiting_for_choice {
         // Setup finished on a previous run. Game starts its loader when chosen.
@@ -310,7 +314,7 @@ pub(super) fn run_loading(
         shown: false,
         ui_at: None,
         title_drawn: false,
-        early: early_title::EarlyTitle::at_start(),
+        early: early_title::EarlyTitle::at_start(prepared),
         menu,
         error: None,
         failure: None,

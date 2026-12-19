@@ -152,20 +152,40 @@ const EARLIER_1_1_4: Earlier = Earlier {
 const NOTES: &[Notes] = &[
     Notes {
         version: "1.1.5",
-        // Nothing here a player must learn to play: no Controls part.
+        // Raised and the rest are things to turn on, not how the game is played: no Controls
+        // part. Every change a player can see, as 1.1.2's card (the owner's word, 2026-12-19:
+        // flawless): the card scrolls, the most noticed lines first.
         controls: &[],
         new: &[
-            "Raised moves the HUD up, as the mod does: Options > Controls > Touch.",
+            "Raised moves the HUD where you want it: Options > Controls > Touch > Raised.",
+            "Each Raised profile keeps its own layout, and New starts from the default one.",
+            "Raised can shrink or hide the scoreboard, boss bars and other overlays.",
             "The H and ... buttons are one item in the controls editor: move, size, fade.",
+            "Fullbright now works on servers too: Graphics > Quality > Lighting and entities.",
             "Sound on silent plays the game with the silent switch on (Music & Sounds).",
+            "The title screen shows while the game loads, not a black screen with a log.",
+            "28 more mods in the Catalog can be built into the app.",
         ],
         fixed: &[
             "The D-pad's middle button stays in the middle of the D-pad.",
             "The hotbar can be as big with the D-pad as with the joystick.",
-            "On a friend's world, your items come back after the host signs in or out.",
             "Attack no longer stays on after a finger lifts as a screen opens.",
+            "One tap no longer keeps placing blocks until the next tap.",
+            "A hold to mine works with a shield or food in the offhand.",
+            "Scroll Wheel Down goes to the next slot, and the wheel buttons scroll menus.",
+            "Buttons at 0% opacity still take touches.",
+            "Sprint no longer flickers on and off on a slow server.",
+            "On a friend's world, your items come back after the host signs in or out.",
+            "With a shader pack, leaf edges no longer show what is behind them.",
+            "With a shader pack, far land no longer shows black squares.",
+            "A shader pack that stops the app is turned off at the next start.",
+            "A shader pack now turns on in a world that has a content mod.",
+            "A Catalog mod is built in the version that was checked to build.",
+            "Data packs you add are offered in Create World.",
             "A resource pack that lists a Java mod as required now installs without it.",
+            "A resource pack with a badly named model file loads its other models.",
             "A control layout copied into the Controls folder now shows up and loads.",
+            "Bedrock Inventory stays off once you turn it off.",
             "JEI is gone from the Catalog: its author took the mod's files down.",
         ],
         // 1.1.4, 1.1.3, 1.1.2, 1.1.1 and 1.1.0 came out days before: their news is said again,
@@ -581,15 +601,15 @@ mod tests {
         );
     }
 
-    /// Each line is one short sentence. (1.1.2's card names every change, the owner's word,
-    /// and scrolls; the releases before kept theirs to a screen.)
+    /// Each line is one short sentence. (1.1.2's and 1.1.5's cards name every change, the
+    /// owner's word, and scroll; the releases before kept theirs to a screen.)
     #[test]
     fn the_notes_are_short() {
         for notes in NOTES {
             // A release of fixes alone has no New part (1.1.4); the card skips an empty part.
             assert!(!notes.fixed.is_empty());
             assert!(!notes.new.is_empty() || notes.version == "1.1.4");
-            if notes.version != "1.1.2" {
+            if !matches!(notes.version, "1.1.2" | "1.1.5") {
                 // What the card shows before it is scrolled: a heading costs a line and a half,
                 // and the card is no taller with three of them.
                 let headings = if notes.controls.is_empty() { 2 } else { 3 };

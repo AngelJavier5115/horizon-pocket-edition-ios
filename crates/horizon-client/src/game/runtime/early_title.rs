@@ -25,6 +25,13 @@ pub(super) fn early_title_allowed(marker_present: bool) -> bool {
     !marker_present
 }
 
+/// Whether this platform and this start draw the title early at all: iOS only, and only where
+/// the game files are laid out (`prepared`). Without them the loader fails and the setup's
+/// screen comes, so a title drawn first would show for a moment and be taken away.
+pub(super) fn early_title_here(ios: bool, prepared: bool) -> bool {
+    ios && prepared
+}
+
 /// What the marker holds: nothing a start reads, only why the file is there.
 const MARKER_TEXT: &str = "the title was drawn while the game loaded\n";
 
@@ -69,11 +76,14 @@ impl EarlyTitle {
         }
     }
 
-    /// This process's: iOS draws the title early, the other platforms keep their console.
-    pub(super) fn at_start() -> Self {
+    /// This process's: iOS draws the title early, the other platforms keep their console. Not
+    /// while the game files are not laid out (`prepared`: the first start, or the first after an
+    /// update that brought other tables): the setup's screen takes over once the loader finds
+    /// them missing, and a title that showed first would be taken away again.
+    pub(super) fn at_start(prepared: bool) -> Self {
         Self::start(
             Game::options_path().with_file_name(MARKER),
-            cfg!(target_os = "ios"),
+            early_title_here(cfg!(target_os = "ios"), prepared),
         )
     }
 
@@ -140,6 +150,17 @@ mod tests {
     fn a_marker_left_behind_holds_the_next_start_back() {
         assert!(early_title_allowed(false));
         assert!(!early_title_allowed(true));
+    }
+
+    #[test]
+    fn the_title_is_not_drawn_early_while_the_game_files_are_not_laid_out() {
+        // An update that brought other tables: their manifest went, the setup lays them out.
+        assert!(!early_title_here(true, false));
+        // Laid out: the title draws while the rest loads.
+        assert!(early_title_here(true, true));
+        // The other platforms keep their console either way.
+        assert!(!early_title_here(false, true));
+        assert!(!early_title_here(false, false));
     }
 
     #[test]
