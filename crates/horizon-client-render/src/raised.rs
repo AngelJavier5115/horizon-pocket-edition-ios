@@ -989,7 +989,32 @@ impl Config {
     ///
     /// Taken from the config as it was when the finger landed, with how far it has gone since, so
     /// the finger can go back to where it was and the layers are back as they were.
+    ///
+    /// A drag that goes along both axes is made one axis at a time, the one it may make with the
+    /// layer still in its group first: a layer that is taken out of its group on one axis (it
+    /// stands still there, in a group whose offset others use) still takes the layers that go its
+    /// way on the other along, as [`Config::moves_with`] says, and not only when the finger went
+    /// straight along that axis.
     pub fn placed(&self, id: &str, delta: [i32; 2]) -> Config {
+        if delta[0] == 0 || delta[1] == 0 {
+            return self.placed_along(id, delta);
+        }
+        let order = if self.shared_offset(id, 0) && !self.shared_offset(id, 1) {
+            [1usize, 0]
+        } else {
+            [0, 1]
+        };
+        let mut config = self.clone();
+        for axis in order {
+            let mut part = [0, 0];
+            part[axis] = delta[axis];
+            config = config.placed_along(id, part);
+        }
+        config
+    }
+
+    /// [`Config::placed`] for a drag along one axis, or along both of them in one go.
+    fn placed_along(&self, id: &str, delta: [i32; 2]) -> Config {
         let mut config = self.clone();
         if delta == [0, 0] {
             return config;

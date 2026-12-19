@@ -162,6 +162,7 @@ jobs:
       # The tests that ride with 1.1.5's fixes (sprint echo, packs and items, shader pack layers,
       # the catalog's pinned versions and kept pages).
       - name: Test 1.1.5's fixes
+        if: ${{ !cancelled() }}
         run: |
           cargo test -p horizon-client-core --lib -- a_reload_with_other_mods_keeps_the_installed_table
           cargo test -p horizon-items --lib -- a_drunk_potion_s_name_loads_as_the_potion

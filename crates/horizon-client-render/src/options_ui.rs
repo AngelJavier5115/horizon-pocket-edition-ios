@@ -12255,10 +12255,10 @@ mod tests {
         );
         assert!(ui.back(&mut s).is_empty());
         assert_eq!(ui.raised.view(), View::Select);
-        // The cross leaves the page.
+        // The cross leaves the page (and what was changed is kept).
         assert_eq!(
             tap(&mut ui, &mut s, select(size).close),
-            [Event::ButtonClick]
+            [Event::ButtonClick, Event::Changed]
         );
         assert_ne!(ui.page(), Page::Raised);
         // Reset is on the Touch page, and puts Raised back as the mod has it.
