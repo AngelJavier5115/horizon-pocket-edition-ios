@@ -173,9 +173,12 @@ def game_version() -> str | None:
     return found.group(1) if found else None
 
 
-def tryable(project: dict, revoked: list, game: str | None, older: int = OLDER_TRIES) -> list:
+def tryable(project: dict, revoked: list, game: str | None, older: int = OLDER_TRIES,
+            known: str | None = None) -> list:
     """The versions of a project worth trying, newest first: those for `game` that the registry did
-    not take back, the newest and at most `older` before it."""
+    not take back, the newest and at most `older` before it, and last the version `known` to have
+    compiled before (the list the check wrote last time) when the registry still has it: a mod that
+    built must not drop out of the catalog only because newer versions pile up above it."""
     found = []
     for entry in versions_of(project):
         file = entry.get("file")
@@ -184,7 +187,19 @@ def tryable(project: dict, revoked: list, game: str | None, older: int = OLDER_T
         if taken_back(revoked, project["id"], str(file.get("sha256", ""))) is not None:
             continue
         found.append(entry)
-    return found[: 1 + older]
+    chosen = found[: 1 + older]
+    if known and all(entry.get("version") != known for entry in chosen):
+        chosen += [entry for entry in found if entry.get("version") == known][:1]
+    return chosen
+
+
+def known_versions(root: Path = ROOT) -> dict:
+    """The version of each mod the last check found to compile: the committed list, by mod id."""
+    try:
+        listed = json.loads((root / "packaging" / "ios" / "catalog-buildable.json").read_text(encoding="utf-8"))["mods"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return {m: v for m, v in listed.items() if isinstance(m, str) and isinstance(v, str)} if isinstance(listed, dict) else {}
 
 
 def shard_of(mod_id: str, count: int) -> int:
@@ -524,6 +539,7 @@ def survey(index: Path, report: Path, part: tuple[int, int] = (0, 1), logs: Path
     listed, revoked = native_mods(data), revoked_of(data)
     game = game_version() if game is None else game
     number, count = part
+    known = known_versions(root)
     rows = {}
     for mod_id in sorted(listed):
         project = listed[mod_id]
@@ -531,7 +547,7 @@ def survey(index: Path, report: Path, part: tuple[int, int] = (0, 1), logs: Path
         if not versions or shard_of(mod_id, count) != number:
             continue
         row = {"version": str(versions[0].get("version", "")), "tries": []}
-        chosen = tryable(project, revoked, game)
+        chosen = tryable(project, revoked, game, known=known.get(mod_id))
         if not chosen:
             row["skipped"] = (f"no version of it for Minecraft {game} is left that the registry has not taken back"
                               if game else "every version of it was taken back by the registry")
@@ -1266,6 +1282,11 @@ def self_test_catalog() -> None:
     five = project("g", [entry("g", v) for v in "54321"])
     assert [e["version"] for e in tryable(five, [], game)] == list("5432")
     assert [e["version"] for e in tryable(five, [], game, older=0)] == ["5"]
+    # The version the last check found to compile is tried last, when it is beyond the window.
+    assert [e["version"] for e in tryable(five, [], game, known="1")] == list("54321")
+    assert [e["version"] for e in tryable(five, [], game, known="3")] == list("5432")
+    assert [e["version"] for e in tryable(five, [], game, known="9")] == list("5432")
+    assert [e["version"] for e in tryable(five, [], game, older=0, known="2")] == ["5", "2"]
     elsewhere = project("g", [entry("g", "1", game="1.0")])
     assert [e["version"] for e in tryable(elsewhere, [], None)] == ["1"]
     assert tryable(elsewhere, [], game) == []
