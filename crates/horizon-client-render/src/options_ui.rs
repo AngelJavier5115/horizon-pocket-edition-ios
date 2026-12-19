@@ -2584,7 +2584,7 @@ pub struct OptionsUi {
     custom_send: ui::EditBox,
     /// Raised's profiles (`raised_screen`): the list, the settings and the windows over it.
     raised: crate::raised_screen::RaisedScreen,
-    /// The box of Raised's Save As and Rename windows, where a profile's name is typed.
+    /// The box of Raised's New and Rename windows, where a profile's name is typed.
     raised_name: ui::EditBox,
     /// Reset Raised was tapped once and asks for a second tap: it wipes the player's profiles.
     raised_reset_armed: bool,
@@ -4014,7 +4014,7 @@ impl OptionsUi {
                     .as_ref()
                     .is_some_and(|p| p.search_focused()),
                 Page::ControllerRadialName => self.radial_name_typing(),
-                // Raised's Save As and Rename windows: the box a profile's name is typed in.
+                // Raised's New and Rename windows: the box a profile's name is typed in.
                 Page::Raised => self.raised_name.focused,
                 _ => match self.shell() {
                     Some(shell) => shell.typing(),
@@ -5056,10 +5056,10 @@ impl OptionsUi {
                     None,
                 ));
                 rows.push(Row::Body(
-                    "Move On Screen: drag the hotbar, chat and the rest of the HUD to where you \
-                     want them (in a world). Profiles: layouts you saved by name; tap one to use \
-                     it, and what you move is kept in it. Reset puts everything back as the mod \
-                     has it, with one profile; it asks for a second tap first."
+                    "Move On Screen (in a world): drag the HUD where you want it, or tap the \
+                     scoreboard, boss bars, effects, action bar, titles, subtitles, toasts or \
+                     player list to resize or hide it. New starts one with the default layout. \
+                     Reset puts it all back, with one profile; it asks for a second tap first."
                         .into(),
                     false,
                 ));
@@ -12164,7 +12164,7 @@ mod tests {
         assert!(s.extras.music_off.is_empty());
     }
 
-    /// Raised's page is the profiles' screen: Save As opens its window, the name goes in the box and
+    /// Raised's page is the profiles' screen: New opens its window, the name goes in the box and
     /// Enter confirms; a tap on a profile takes it up; Back steps out of each window before it leaves
     /// the page; the Touch page's Reset puts the mod's layout back, with one profile.
     #[test]
@@ -12185,7 +12185,7 @@ mod tests {
             ui.release();
             events
         };
-        // Save As: its window, a name in the box, Enter.
+        // New: its window, a name in the box, Enter.
         assert_eq!(tap(&mut ui, &mut s, select(size).add), [Event::ButtonClick]);
         assert_eq!(ui.raised.view(), View::Add);
         assert!(
@@ -12291,7 +12291,7 @@ mod tests {
         assert_eq!(s.raised, crate::raised::Config::default());
         assert_eq!(s.raised.profile_names(), ["Default"]);
         // Leaving the page and coming back asks again.
-        s.raised.save_profile_as("Keep");
+        s.raised.new_profile("Keep");
         let _ = tap_reset(&mut ui, &mut s);
         ui.show(Page::Touch);
         let events = tap_reset(&mut ui, &mut s);
@@ -12327,6 +12327,35 @@ mod tests {
         assert!(active, "in a world");
         let events = ui.click(&mut s, &atlas, x, y, size, [854, 480], false, false);
         assert!(events.contains(&Event::RaisedPlace), "{events:?}");
+    }
+
+    /// The Touch page's help says the overlays can be resized and hidden, and that a new profile
+    /// starts with the default layout.
+    #[test]
+    fn the_touch_page_says_overlays_can_be_resized_and_hidden_and_new_starts_afresh() {
+        let s = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.show(Page::Touch);
+        let (widgets, ..) = ui.layout(&s, 427.0, 4000.0);
+        let words = widgets
+            .iter()
+            .filter_map(|w| match &w.kind {
+                WKind::Text { text, .. } => Some(text.plain()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        // The text is wrapped into lines: read it as one.
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        for needed in [
+            "Move On Screen",
+            "resize or hide it",
+            "New starts one with the default layout",
+            "second tap",
+        ] {
+            assert!(words.contains(needed), "{needed:?} in {words:?}");
+        }
+        assert!(!words.contains("Save As"), "{words:?}");
     }
 
     #[test]

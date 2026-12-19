@@ -111,6 +111,9 @@ pub(super) struct Loading {
     /// (`ready_for_handoff`).
     pub(super) ui_at: Option<Instant>,
     pub(super) title_drawn: bool,
+    /// iOS: the real title is drawn from the menu bundle on, while the rest loads, and the guard
+    /// that keeps a start that went wrong with it from repeating (early_title.rs).
+    pub(super) early: early_title::EarlyTitle,
     pub(super) menu: startup_menu::StartupMenu,
     /// Why the resources did not load, kept on screen instead of quitting where no terminal
     /// shows the error (Android).
@@ -151,6 +154,13 @@ pub(super) enum WorldRenderer {
 /// world renderer anyway (a hidden window may never be asked to redraw).
 pub(super) const TITLE_FRAME_WAIT: Duration = Duration::from_secs(1);
 impl Loading {
+    /// Whether the real title is drawn while the rest loads, as on the computer: on iOS, from the
+    /// menu bundle on, unless the last start went wrong with it (early_title.rs). Android keeps
+    /// its console: no swapchain frames while a driver compiles pipelines.
+    pub(super) fn early_title(&self) -> bool {
+        self.early.allowed() && self.gui.is_some()
+    }
+
     fn show_startup_console(&self) -> bool {
         // Horizon PE: a phone's start, on iOS as on Android.
         cfg!(any(target_os = "android", target_os = "ios"))
@@ -161,6 +171,7 @@ impl Loading {
                 .options
                 .as_ref()
                 .is_some_and(|options| !options.offscreen)
+            && !self.early_title()
     }
 
     /// The handoff and, offscreen, the world renderer's build run on the main
@@ -320,6 +331,7 @@ impl Loading {
         }
 
         self.window = Some(window);
+        horizon_client::startup_clock::milestone("the window and its boot screen are ready");
     }
     /// The window is going away (Android): its surface goes with it, and the log is flushed
     /// before the system may end the process.
@@ -330,6 +342,9 @@ impl Loading {
             crate::diagnostics::request_flush();
         }
         self.suspended = true;
+        // The system may end an app in the background: that is not the early title's fault, and
+        // the title's next frame (back in front) writes its marker again.
+        self.early.left();
         if let Some(r) = &mut self.renderer {
             r.suspend();
         }
@@ -449,6 +464,7 @@ impl Loading {
         self.gui = Some(gui);
         self.setup.starting = false;
         self.title_drawn = false;
+        horizon_client::startup_clock::milestone("the menu files are in");
         horizon_client::ui_theme::reset_atlas();
         self.apply_menu_settings();
         let Some(window) = self.window.clone() else {
@@ -581,7 +597,24 @@ impl Loading {
         }
         event_loop.set_control_flow(ControlFlow::Poll);
     }
+    /// The early title's marker follows what this frame draws (early_title.rs): on disk before a
+    /// frame of the title, off it for the setup, a failure, the console or a window in the
+    /// background. A marker that cannot be written turns the early title off here, before the
+    /// frame is chosen.
+    pub(super) fn guard_early_title(&mut self) {
+        let title = self.early_title()
+            && !self.suspended
+            && self.failure.is_none()
+            && !self.setup.starting
+            && !self.setup.onboarding_visible();
+        if title {
+            self.early.drawing();
+        } else {
+            self.early.left();
+        }
+    }
     pub(super) fn draw(&mut self) {
+        self.guard_early_title();
         let console = self.show_startup_console();
         let onboarding = self.setup.onboarding_visible();
         if onboarding && self.setup.onboarding_already_chosen() {
@@ -657,6 +690,13 @@ impl Loading {
             false
         };
         if drawn && self.gui.is_some() && self.menu.pending.is_none() {
+            if !self.title_drawn {
+                horizon_client::startup_clock::milestone(if console {
+                    "the first frame with the menu files in is drawn (the boot screen)"
+                } else {
+                    "the title is drawn"
+                });
+            }
             self.title_drawn = true;
         }
         let diagnostic_spans = if horizon_client::spans::recording_here() {
@@ -713,36 +753,51 @@ impl Loading {
                 renderer.gpu_times.clear();
             }
         }
-        if drawn && !self.shown {
+        let first_frame = drawn && !self.shown;
+        if first_frame {
             self.shown = true;
             startup::mark("loading_screen.shown");
             log::info!(
                 "Horizon: loading screen shown after {} ms",
                 self.started.elapsed().as_millis()
             );
+            horizon_client::startup_clock::milestone("the first frame is shown");
             // The system's starting window stayed over the app until now (StarlingActivity).
             #[cfg(target_os = "android")]
             crate::android::first_frame_shown();
-            // Not before the first frame: opening the output takes a moment.
-            if self.audio.is_none()
-                && self.failure.is_none()
-                && let Some(registry) = self.sound_registry.take()
-            {
-                let registry = registry.join().unwrap_or_default();
-                let mut audio = Audio::with_registry(
-                    &horizon_assets::resource_source::ResourceSource::directory(
-                        self.vanilla_root.clone(),
-                    ),
-                    registry,
-                );
-                audio.master = self.settings.master_volume;
-                // As Game::apply_ui_settings: the master volume is the engine's own.
-                let mut volumes = self.settings.volumes;
-                volumes[0] = 1.0;
-                horizon_client::settings::set_source_volumes(volumes);
-                audio.sync_volumes();
-                self.audio = Some(audio);
-            }
+        }
+        // Not before the first frame: opening the output takes a moment. Where the title is drawn
+        // early (iOS), the title's first frame comes before the sound does, and the sounds' list
+        // (its thread is joined once done) does not hold the title either.
+        let sound_due = if self.early.allowed() {
+            drawn
+                && self.gui.is_some()
+                && self
+                    .sound_registry
+                    .as_ref()
+                    .is_none_or(std::thread::JoinHandle::is_finished)
+        } else {
+            first_frame
+        };
+        if sound_due
+            && self.audio.is_none()
+            && self.failure.is_none()
+            && let Some(registry) = self.sound_registry.take()
+        {
+            let registry = registry.join().unwrap_or_default();
+            let mut audio = Audio::with_registry(
+                &horizon_assets::resource_source::ResourceSource::directory(
+                    self.vanilla_root.clone(),
+                ),
+                registry,
+            );
+            audio.master = self.settings.master_volume;
+            // As Game::apply_ui_settings: the master volume is the engine's own.
+            let mut volumes = self.settings.volumes;
+            volumes[0] = 1.0;
+            horizon_client::settings::set_source_volumes(volumes);
+            audio.sync_volumes();
+            self.audio = Some(audio);
         }
     }
     /// Load the resources again (they were imported after a failure): a fresh loader, as at start.
@@ -925,6 +980,7 @@ impl Loading {
                 && matches!(&self.loaded, Some(Ok(loaded)) if made_for(loaded));
             match built {
                 Ok((renderer, pixels)) => {
+                    horizon_client::startup_clock::milestone("the world's renderer is built");
                     if let Some(gui) = &mut self.gui
                         && atlas == Some(gui.atlas.revision)
                     {
@@ -983,10 +1039,14 @@ impl Loading {
                 None
             }
         };
-        Some(match self.loaded.take()? {
+        let handed: Result<Option<split::Split<'static>>> = match self.loaded.take()? {
             Err(e) => Err(e.into()),
             Ok(loaded) => self.finish(loaded, renderer),
-        })
+        };
+        // The game is up (or the start failed, and the failure's screen is not the title): the
+        // early title's marker goes, a last start's too.
+        self.early.handed_over();
+        Some(handed)
     }
     pub(super) fn finish(
         &mut self,
@@ -1137,6 +1197,7 @@ impl Loading {
             renderer_ms,
             game_ms
         );
+        horizon_client::startup_clock::milestone("the handoff to the game is complete");
         Ok(Some(split::Split::new(game)))
     }
 }

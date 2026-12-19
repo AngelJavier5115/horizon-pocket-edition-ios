@@ -5,9 +5,12 @@
 //! Raised on the HUD: each layer of the HUD moves by what the player's groups give it
 //! (`horizon_client::raised`), what it draws and, where a finger or a pointer reads it, where it
 //! reads it. The layers draw as they always did and are moved after, by their vertices and the
-//! scissors of the items among them.
+//! scissors of the items among them. The overlays that stand alone (`raised::sizeable`) are first
+//! drawn bigger or smaller about the point of their box they are anchored to, or taken away when the
+//! player hides them (`raised::Look`); the sum and the order are in [`apply`].
 use super::Game;
 use horizon_client::hud::{Blend, HudBatch};
+use horizon_client::raised::{self, Look};
 
 /// Where the HUD's own area stands while Raised's editor is open (`raised_place.rs`): the HUD lays
 /// itself out in the screen less its safe margins, and less of its height where the hotbar is
@@ -48,6 +51,37 @@ impl HudShift {
         Some([lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]])
     }
 
+    /// Draws what was drawn since `begin` `factor` times its size, about `pivot` (GUI pixels): the
+    /// vertices, and the scissors of the items among them.
+    pub(super) fn resize(&self, batch: &mut HudBatch, pivot: [f32; 2], factor: f32) {
+        let scale = batch.scale;
+        let vertices = batch
+            .vertices
+            .get_mut(self.first_vertex..)
+            .unwrap_or_default();
+        let blends = batch.blends.get_mut(self.first_blend..).unwrap_or_default();
+        raised::resize_run(vertices, blends, scale, pivot, factor);
+    }
+
+    /// Takes away what was drawn since `begin`, the runs of it too.
+    pub(super) fn discard(self, batch: &mut HudBatch) {
+        raised::discard_run(
+            &mut batch.vertices,
+            &mut batch.blends,
+            self.first_vertex,
+            self.first_blend,
+        );
+    }
+
+    /// Dims what was drawn since `begin`, to `percent` of its opacity.
+    pub(super) fn dim(&self, batch: &mut HudBatch, percent: u32) {
+        let vertices = batch
+            .vertices
+            .get_mut(self.first_vertex..)
+            .unwrap_or_default();
+        raised::dim_run(vertices, percent);
+    }
+
     /// Moves what was drawn since `begin` by `shift` GUI pixels (x, y).
     pub(super) fn finish(self, batch: &mut HudBatch, shift: [i32; 2]) {
         if shift == [0, 0] {
@@ -70,6 +104,41 @@ impl HudShift {
     }
 }
 
+/// What Raised does with what layer `id` drew since `mark`: hidden, it is taken away (kept, and
+/// dimmed, while Raised's editor is `measuring`, so it can be picked and shown again); then drawn
+/// bigger or smaller about the point of its box the layer is anchored to; then moved by `shift`.
+/// The order is the one the editor's boxes are made in: a box is sized where it stands, and the
+/// groups move it. Gives the box of what is left, sized and not yet moved, when `measuring`.
+fn apply(
+    mark: HudShift,
+    batch: &mut HudBatch,
+    id: &str,
+    look: Look,
+    shift: [i32; 2],
+    measuring: bool,
+) -> Option<[f32; 4]> {
+    let sized = look.scale != raised::SCALE_FULL;
+    let mut seen = if measuring || sized {
+        mark.bounds(batch)
+    } else {
+        None
+    };
+    if look.hidden {
+        if !measuring {
+            mark.discard(batch);
+            return None;
+        }
+        mark.dim(batch, raised::HIDDEN_ALPHA);
+    }
+    if sized && let Some(rect) = seen {
+        let pivot = raised::pivot(raised::anchor(id), rect);
+        mark.resize(batch, pivot, look.factor());
+        seen = Some(raised::scale_rect(rect, pivot, look.factor()));
+    }
+    mark.finish(batch, shift);
+    seen.filter(|_| measuring)
+}
+
 impl Game<'_> {
     /// By how much Raised moves HUD layer `id` (`horizon_client::raised`), in GUI pixels (x, y).
     /// Only on a phone or a tablet: the mod is a part of the touch screen's HUD.
@@ -82,6 +151,20 @@ impl Game<'_> {
         {
             let _ = id;
             [0, 0]
+        }
+    }
+
+    /// How Raised makes HUD layer `id` look: its size, and whether it shows. Only on a phone or a
+    /// tablet, as the move is, and only for the overlays that stand alone.
+    pub(in crate::game) fn raised_look(&self, id: &str) -> Look {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            self.settings.raised.look(id)
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let _ = id;
+            Look::default()
         }
     }
 
@@ -105,7 +188,8 @@ impl Game<'_> {
         }
     }
 
-    /// Draws with `draw`, then moves what it drew by what Raised gives layer `id`.
+    /// Draws with `draw`, then does with what it drew what Raised says of layer `id`: sizes it,
+    /// hides it, and moves it ([`apply`]). A layer the player has not touched is drawn as it was.
     pub(in crate::game) fn raised_layer<R>(
         &mut self,
         id: &str,
@@ -113,22 +197,24 @@ impl Game<'_> {
         draw: impl FnOnce(&mut Self, &mut HudBatch) -> R,
     ) -> R {
         let shift = self.raised_shift(id);
+        let look = self.raised_look(id);
         // While Raised's editor is open each layer's box is measured, moved or not.
         let measuring = self.raised_recording();
-        if shift == [0, 0] && !measuring {
+        if shift == [0, 0] && look.is_default() && !measuring {
             return draw(self, batch);
         }
         let mark = HudShift::begin(batch);
         let drawn = draw(self, batch);
+        let seen = apply(mark, batch, id, look, shift, measuring);
         if measuring {
-            self.raised_note_box(id, mark.bounds(batch));
+            self.raised_note_box(id, seen);
         }
-        mark.finish(batch, shift);
         drawn
     }
 
-    /// Keeps what a layer drew this frame, before Raised moved it, joined to what the layer drew
-    /// of it already (the hotbar's layer is drawn by several of the game's).
+    /// Keeps the box of what a layer drew this frame, as big as it is drawn and before Raised moved
+    /// it, joined to what the layer drew of it already (the hotbar's layer is drawn by several of
+    /// the game's).
     fn raised_note_box(&mut self, id: &str, rect: Option<[f32; 4]>) {
         let Some([x, y, w, h]) = rect else {
             return;
@@ -259,5 +345,246 @@ mod tests {
         mark.finish(&mut batch, [7, 7]);
         assert_eq!(measured, Some([10.0, 20.0, 30.0, 30.0]));
         assert_eq!(batch.vertices[1].pos, [17.0, 27.0]);
+    }
+
+    fn colored(x: f32, y: f32, color: u32) -> HudVertex {
+        HudVertex {
+            color,
+            ..vertex(x, y)
+        }
+    }
+
+    fn looks(scale: u8, hidden: bool) -> Look {
+        Look { scale, hidden }
+    }
+
+    /// A scoreboard-like layer drawn from the batch's next vertex: a box of 300 to 396 by 100 to
+    /// 160 GUI pixels, and an item inside it, 300 to 320 by 110 to 130, with its scissor in pixels
+    /// at two to a GUI pixel (an 800 by 600 window).
+    fn board(batch: &mut HudBatch) -> HudShift {
+        let mark = HudShift::begin(batch);
+        let first = batch.vertices.len() as u32;
+        for (x, y) in [
+            (300.0, 100.0),
+            (396.0, 100.0),
+            (396.0, 160.0),
+            (300.0, 160.0),
+        ] {
+            batch.vertices.push(colored(x, y, 0xFFFF_FFFF));
+        }
+        batch.vertices.push(colored(300.0, 110.0, 0xFFFF_FFFF));
+        batch.vertices.push(colored(320.0, 130.0, 0xFFFF_FFFF));
+        batch
+            .blends
+            .push((first + 4..first + 6, Blend::Depth([600, 220, 40, 40])));
+        mark
+    }
+
+    fn places(batch: &HudBatch) -> Vec<[f32; 2]> {
+        batch.vertices.iter().map(|v| v.pos).collect()
+    }
+
+    #[test]
+    fn a_layer_at_another_size_is_sized_about_its_anchor_and_then_moved() {
+        let mut batch = HudBatch::scratch([800, 600]);
+        assert_eq!(batch.scale, 2.0);
+        // Before the layer: it stays.
+        batch.vertices.push(vertex(5.0, 5.0));
+        let mark = board(&mut batch);
+        // The scoreboard is anchored to the right: at half its size it keeps its right edge and the
+        // middle of its height, (396, 130), and the groups' shift then moves what is left.
+        let seen = apply(
+            mark,
+            &mut batch,
+            raised::SCOREBOARD,
+            looks(50, false),
+            [-5, 10],
+            true,
+        );
+        assert_eq!(seen, Some([348.0, 115.0, 48.0, 30.0]), "sized, not moved");
+        assert_eq!(
+            places(&batch),
+            [
+                [5.0, 5.0],
+                [343.0, 125.0],
+                [391.0, 125.0],
+                [391.0, 155.0],
+                [343.0, 155.0],
+                // The item: 348 to 358 by 120 to 130 sized, moved by -5 and 10.
+                [343.0, 130.0],
+                [353.0, 140.0],
+            ]
+        );
+        // Its scissor is in pixels, at two to a GUI pixel: about (792, 260) and half its size it is
+        // 696 to 716 by 240 to 260, and the shift moves it by -10 and 20 pixels.
+        assert_eq!(batch.blends, [(5..7, Blend::Depth([686, 260, 20, 20]))]);
+    }
+
+    #[test]
+    fn a_layer_is_sized_where_it_is_drawn_and_moved_after() {
+        for (scale, shift) in [
+            (50u8, [10, -4]),
+            (150, [-30, 12]),
+            (30, [0, 20]),
+            (70, [2, 2]),
+        ] {
+            let mut batch = HudBatch::scratch([800, 600]);
+            let mark = board(&mut batch);
+            let seen = apply(
+                mark,
+                &mut batch,
+                raised::SCOREBOARD,
+                looks(scale, false),
+                shift,
+                true,
+            )
+            .unwrap();
+            let f = f32::from(scale) / 100.0;
+            let (sx, sy) = (shift[0] as f32, shift[1] as f32);
+            // The right edge (396) and the middle of the height (130) are where they were drawn;
+            // the shift is added to the sized box, and is not sized itself.
+            let want = [
+                [396.0 - 96.0 * f + sx, 130.0 - 30.0 * f + sy],
+                [396.0 + sx, 130.0 - 30.0 * f + sy],
+                [396.0 + sx, 130.0 + 30.0 * f + sy],
+                [396.0 - 96.0 * f + sx, 130.0 + 30.0 * f + sy],
+            ];
+            for (got, want) in places(&batch).iter().zip(want) {
+                assert!(
+                    (got[0] - want[0]).abs() < 1e-3 && (got[1] - want[1]).abs() < 1e-3,
+                    "{scale}% {shift:?}: {got:?} {want:?}"
+                );
+            }
+            // The box the editor measures is the sized one, before the groups' shift.
+            assert!((seen[0] + seen[2] - 396.0).abs() < 1e-3, "{scale}%");
+            assert!((seen[1] + seen[3] / 2.0 - 130.0).abs() < 1e-3, "{scale}%");
+            assert!((seen[2] - 96.0 * f).abs() < 1e-3 && (seen[3] - 60.0 * f).abs() < 1e-3);
+            // The item's scissor is sized about the same point in pixels, then moved by the shift.
+            let sized = raised::scale_scissor([600, 220, 40, 40], [792.0, 260.0], f);
+            let Blend::Depth(got) = batch.blends[0].1 else {
+                panic!("a scissor");
+            };
+            let moved = [
+                (i64::from(sized[0]) + i64::from(shift[0]) * 2).max(0) as u32,
+                (i64::from(sized[1]) + i64::from(shift[1]) * 2).max(0) as u32,
+                sized[2],
+                sized[3],
+            ];
+            assert_eq!(got, moved, "{scale}% {shift:?}");
+        }
+    }
+
+    #[test]
+    fn a_layer_at_full_size_is_moved_as_it_always_was() {
+        for shift in [[0, 0], [3, -5], [-1000, -1000]] {
+            let mut sized = HudBatch::scratch([800, 600]);
+            let mark = board(&mut sized);
+            let seen = apply(
+                mark,
+                &mut sized,
+                raised::TOASTS,
+                Look::default(),
+                shift,
+                false,
+            );
+            assert_eq!(seen, None, "nothing is measured while the editor is shut");
+            let mut as_before = HudBatch::scratch([800, 600]);
+            board(&mut as_before).finish(&mut as_before, shift);
+            assert_eq!(places(&sized), places(&as_before), "{shift:?}");
+            assert_eq!(sized.blends, as_before.blends, "{shift:?}");
+        }
+        // Measured at full size, the box is what was drawn.
+        let mut batch = HudBatch::scratch([800, 600]);
+        let mark = board(&mut batch);
+        let seen = apply(
+            mark,
+            &mut batch,
+            raised::TOASTS,
+            Look::default(),
+            [7, 7],
+            true,
+        );
+        assert_eq!(seen, Some([300.0, 100.0, 96.0, 60.0]));
+    }
+
+    #[test]
+    fn a_hidden_layer_is_taken_away_and_only_dimmed_while_the_editor_is_open() {
+        // Shut: what the layer drew, the vertices and the runs of them, is gone; what was drawn
+        // before it stays, even a run the layer's first vertices were joined to.
+        let mut batch = HudBatch::scratch([800, 600]);
+        batch.vertices.push(vertex(5.0, 5.0));
+        batch.blends.push((0..1, Blend::Additive));
+        let mark = HudShift::begin(&batch);
+        for x in [300.0, 310.0, 320.0, 330.0] {
+            batch.vertices.push(vertex(x, 100.0));
+        }
+        batch.blends[0].0.end = 5;
+        batch.vertices.push(vertex(310.0, 110.0));
+        batch.vertices.push(vertex(320.0, 130.0));
+        batch.blends.push((5..7, Blend::Depth([600, 220, 40, 40])));
+        let seen = apply(
+            mark,
+            &mut batch,
+            raised::SCOREBOARD,
+            looks(80, true),
+            [-5, 10],
+            false,
+        );
+        assert_eq!(seen, None);
+        assert_eq!(places(&batch), [[5.0, 5.0]]);
+        assert_eq!(batch.blends, [(0..1, Blend::Additive)]);
+        // The frame goes on from there, in step.
+        batch.vertices.push(vertex(9.0, 9.0));
+        assert_eq!(
+            batch.runs(),
+            vec![(0..1, Blend::Additive), (1..2, Blend::Alpha)]
+        );
+        // Open: it stays, dimmed, as big as it is made, so the editor can pick it and show it
+        // again.
+        let mut batch = HudBatch::scratch([800, 600]);
+        let mark = board(&mut batch);
+        let seen = apply(
+            mark,
+            &mut batch,
+            raised::SCOREBOARD,
+            looks(50, true),
+            [0, 0],
+            true,
+        );
+        assert_eq!(batch.vertices.len(), 6);
+        assert_eq!(seen, Some([348.0, 115.0, 48.0, 30.0]));
+        let dim = raised::dimmed(0xFFFF_FFFF, raised::HIDDEN_ALPHA);
+        assert_ne!(dim, 0xFFFF_FFFF);
+        assert!(batch.vertices.iter().all(|v| v.color == dim));
+        assert_eq!(batch.blends, [(4..6, Blend::Depth([696, 240, 20, 20]))]);
+        // A layer that drew nothing has nothing to take away, size or measure.
+        let mut batch = HudBatch::scratch([800, 600]);
+        for (look, measuring) in [(looks(50, true), false), (looks(50, false), true)] {
+            let mark = HudShift::begin(&batch);
+            let seen = apply(mark, &mut batch, raised::TITLES, look, [3, 3], measuring);
+            assert_eq!(seen, None);
+            assert!(batch.vertices.is_empty() && batch.blends.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_layer_with_no_anchor_is_sized_about_the_middle_of_its_box() {
+        // The titles stand in the middle: the box 100 to 200 by 80 to 120 at 150% stays around
+        // (150, 100).
+        let mut batch = HudBatch::scratch([800, 600]);
+        let mark = HudShift::begin(&batch);
+        for (x, y) in [(100.0, 80.0), (200.0, 120.0)] {
+            batch.vertices.push(vertex(x, y));
+        }
+        let seen = apply(
+            mark,
+            &mut batch,
+            raised::TITLES,
+            looks(150, false),
+            [0, 0],
+            true,
+        );
+        assert_eq!(seen, Some([75.0, 70.0, 150.0, 60.0]));
+        assert_eq!(places(&batch), [[75.0, 70.0], [225.0, 130.0]]);
     }
 }

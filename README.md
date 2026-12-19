@@ -125,13 +125,15 @@ game's sliders in Options > Music & Sounds set how loud the game is beside it. *
 silent** (top of Options > Music & Sounds) plays the game with the iPhone's silent switch on.
 
 **Raised** (Options > Controls > Touch > Raised) is the [Raised](https://github.com/yurisuika/Raised)
-mod's way of moving the HUD, with the mod's own screens: a list of groups (**Edit**, **Rename**, **+**
-and **-** under it, and **...** for the settings), and for each group an editor with two lists of layers
-(hotbar, chat, action bar, boss bars, effects, ...; a mod's layers are listed by mod, with **<** and **>**
-to switch), a position button on each layer, and a Horizontal and a Vertical slider (as wide and as high as
-the screen, "OFF" at nothing). Tap a layer to move it between the lists. Under each window a line or two
-say what to do. It keeps its file, `raised.json`, in the mod's format, and **Reset Raised** on the Touch page
-puts the groups back as the mod has them. It works on phones, and the hotbar stays tappable where it is moved to. In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
+mod's way of moving the HUD, as profiles: a list of them (tap one and the HUD takes its layout at once;
+**New** starts a profile at the default layout, **Rename** and **Delete** change the one in use, **...**
+is the mod's settings). **Move On Screen** opens a drag editor like the controls editor's: drag the hotbar,
+chat, action bar, boss bars, scoreboard, effects, player list, subtitles or toasts where you want them (a
+mod's layers too), with arrows for fine steps and **Undo**. The scoreboard, boss bars, effects, action bar,
+titles, subtitles, toasts and player list can also be made smaller or bigger (30% to 150%) or hidden: pick
+one and use the **Size** row under the arrows. Each profile keeps its own sizes in `raised-profiles.json`;
+`raised.json` stays in the mod's format, and **Reset Raised** on the Touch page puts everything back as the
+mod has it. It works on phones, and the hotbar stays tappable where it is moved to. In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
 it, size it, fade it, and choose whether it shows in play or on screens.
 
 A controller, keyboard or mouse works as soon as you use it; the touch controls step aside.

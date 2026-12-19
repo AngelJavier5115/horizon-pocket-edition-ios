@@ -275,6 +275,7 @@ pub(super) fn run_loading(
             startup_menu::spawn_loader(&options, &settings, &vanilla_root, started, &progress)?;
         (receiver, Some(loader))
     };
+    horizon_client::startup_clock::milestone("the resource loader is started");
     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
     let sound_registry = (!waiting_for_choice && options.dedicated.is_none()).then(|| {
         let root = vanilla_root.clone();
@@ -309,6 +310,7 @@ pub(super) fn run_loading(
         shown: false,
         ui_at: None,
         title_drawn: false,
+        early: early_title::EarlyTitle::at_start(),
         menu,
         error: None,
         failure: None,

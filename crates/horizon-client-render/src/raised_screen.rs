@@ -1,9 +1,10 @@
 //! Raised's profiles, on screens drawn as the mod draws its own (`client/gui/screens` in
-//! `yurisuika/Raised`): the list of profiles, the settings, and the small windows that save,
-//! rename and delete one. A profile is a layout of the HUD saved by name (`raised.rs` holds
-//! them). A tap on one takes it up at once, and what is moved afterwards is kept in the one in
-//! use. Move On Screen has the game open the drag editor over the world, where the layers are
-//! dragged (`game/interface/raised_place.rs`).
+//! `yurisuika/Raised`): the list of profiles, the settings, and the small windows that make,
+//! rename and delete one. A profile is a layout of the HUD kept by name, with the size and
+//! showing of its overlays (`raised.rs` holds them). A tap on one takes it up at once, and what is
+//! moved, sized or hidden afterwards is kept in the one in use; a new one starts with the default
+//! layout. Move On Screen has the game open the drag editor over the world, where the layers are
+//! dragged, and the overlays made bigger or smaller or hidden (`game/interface/raised_place.rs`).
 //!
 //! The sizes, the places, the textures and the look are the mod's, so the screens feel the same to
 //! a player who knows them. A line or two of help stands under the window where the screen has
@@ -80,8 +81,8 @@ pub enum View {
     /// The profiles.
     #[default]
     Select,
-    /// The settings, and the windows that save a profile (`Add`), rename the one in use and delete
-    /// it (`Remove`), over the profiles.
+    /// The settings, and the windows that make a profile (`Add`: the New button), rename the one
+    /// in use and delete it (`Remove`), over the profiles.
     Settings,
     Add,
     Rename,
@@ -140,8 +141,8 @@ pub(crate) struct Select {
     pub(crate) list: Rect,
     /// Move On Screen, across the panel.
     pub(crate) place: Rect,
-    /// The three under it: rename the profile in use, save what is on screen as a new one, and
-    /// delete the one in use.
+    /// The three under it: rename the profile in use, make a new one (New), and delete the one in
+    /// use.
     pub(crate) rename: Rect,
     pub(crate) add: Rect,
     pub(crate) remove: Rect,
@@ -172,7 +173,7 @@ pub(crate) struct Popup {
     pub(crate) frame: Rect,
     pub(crate) panel: Rect,
     pub(crate) close: Rect,
-    /// The box a name goes in (Save As, Rename).
+    /// The box a name goes in (New, Rename).
     pub(crate) input: Rect,
     /// The button that does it: Confirm, or the selection indicator's cycle button.
     pub(crate) main: Rect,
@@ -536,7 +537,7 @@ impl RaisedScreen {
         let name = field.value.trim().to_owned();
         match self.view {
             View::Add if self.name_ok(config, &name) => {
-                config.save_profile_as(&name);
+                config.new_profile(&name);
                 self.back(field);
                 self.reveal = true;
                 Click::Changed
@@ -575,16 +576,17 @@ impl RaisedScreen {
         }
         let lines: &[&str] = match self.view {
             View::Select if self.in_world => &[
-                "Tap a profile to use it. What you move is kept in it.",
-                "Move On Screen: drag the hotbar, chat and the rest.",
+                "Tap a profile to use it. Changes are kept in it.",
+                "Move On Screen: move, resize and hide the HUD.",
             ],
             View::Select => &[
-                "Tap a profile to use it. What you move is kept in it.",
+                "Tap a profile to use it. Changes are kept in it.",
                 "Move On Screen needs a world.",
             ],
-            View::Add => {
-                &["Tap the box, type a name, then tap Confirm. What is on screen is kept in it."]
-            }
+            View::Add => &[
+                "Tap the box, type a name, then tap Confirm.",
+                "It starts with the default layout.",
+            ],
             View::Rename => &["Tap the box, type the new name, then tap Confirm."],
             View::Remove => &["Tap Confirm to delete this profile. The next one is used."],
             View::Settings => {
@@ -689,7 +691,7 @@ impl RaisedScreen {
                 "Move On Screen",
                 self.in_world,
                 if self.in_world {
-                    "Drag the hotbar, chat and the rest of the HUD to where you want them."
+                    "Drag the HUD to where you want it. Resize or hide some parts."
                 } else {
                     "Needs a world: open one to drag the HUD."
                 },
@@ -697,9 +699,9 @@ impl RaisedScreen {
             (g.rename, "Rename", true, "Rename the profile in use."),
             (
                 g.add,
-                "Save As",
+                "New",
                 true,
-                "Save what is on screen as a new profile.",
+                "Start a new profile with the default layout.",
             ),
             (
                 g.remove,
@@ -781,7 +783,7 @@ impl RaisedScreen {
         frame(batch, atlas, "popup/background", p.frame);
         button(batch, atlas, p.close, "\u{D7}", true, cursor);
         let heading = match self.view {
-            View::Add => "Save Profile",
+            View::Add => "New Profile",
             View::Rename => "Rename Profile",
             View::Remove => "Delete Profile",
             _ => "Settings",
@@ -977,7 +979,7 @@ mod tests {
     #[test]
     fn a_tap_on_a_profile_takes_it_up_at_once() {
         let mut f = Fixture::new();
-        assert!(f.config.save_profile_as("Wide"));
+        assert!(f.config.new_profile("Wide"));
         f.config = f.config.placed(HOTBAR, [0, -30]);
         assert_eq!(f.config.shift(HOTBAR), [0, -32]);
         // "Default" is listed first, "Wide" is the one in use.
@@ -994,8 +996,8 @@ mod tests {
         assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
     }
 
-    /// Save As makes a profile of what is on screen, Rename renames the one in use, and Delete
-    /// asks first and takes the next one up.
+    /// New makes a profile, Rename renames the one in use, and Delete asks first and takes the
+    /// next one up.
     #[test]
     fn the_profiles_screen_saves_renames_and_deletes_by_name() {
         let mut f = Fixture::new();
@@ -1003,7 +1005,7 @@ mod tests {
         // The only profile is not deleted.
         assert_eq!(f.press(g.remove), Click::Nothing);
         assert_eq!(f.screen.view(), View::Select);
-        // Save As: the window, a name, Confirm.
+        // New: the window, a name, Confirm.
         assert_eq!(f.press(g.add), Click::Pressed);
         assert_eq!(f.screen.view(), View::Add);
         let p = popup(SIZE, View::Add, 0.0);
@@ -1054,12 +1056,64 @@ mod tests {
         assert_eq!(f.press(g.close), Click::Done);
     }
 
+    /// New starts a profile with the default layout, whatever the one in use has moved, sized or
+    /// hidden, and the HUD is the default at once; the profile it leaves is as it was.
+    #[test]
+    fn new_starts_the_default_layout_and_the_profile_left_is_as_it_was() {
+        use crate::raised::{Look, SCOREBOARD, TOASTS};
+        let mut f = Fixture::new();
+        f.config = f.config.placed(HOTBAR, [0, -30]);
+        assert!(f.config.set_scale(SCOREBOARD, 70));
+        assert!(f.config.set_hidden(TOASTS, true));
+        let g = select(SIZE);
+        assert_eq!(f.press(g.add), Click::Pressed);
+        assert_eq!(f.screen.view(), View::Add);
+        // The window says what it makes, and nothing on the screen speaks of saving.
+        let help = f.screen.help(&f.config, "").join(" ");
+        assert!(help.contains("default layout"), "{help}");
+        for view in [
+            View::Select,
+            View::Settings,
+            View::Add,
+            View::Rename,
+            View::Remove,
+        ] {
+            f.screen.view = view;
+            for in_world in [false, true] {
+                f.screen.in_world = in_world;
+                let lines = f.screen.help(&f.config, "").join(" ");
+                assert!(!lines.contains("Save"), "{view:?}: {lines}");
+            }
+        }
+        f.screen.view = View::Add;
+        let p = popup(SIZE, View::Add, 0.0);
+        assert_eq!(f.press(p.input), Click::Nothing);
+        f.field.insert_text("Fresh");
+        assert_eq!(f.press(p.main), Click::Changed);
+        assert_eq!(f.config.profile_active(), "Fresh");
+        assert_eq!(f.config.shift(HOTBAR), [0, -2], "the default layout");
+        assert_eq!(f.config.look(SCOREBOARD), Look::default());
+        assert_eq!(f.config.look(TOASTS), Look::default());
+        // A tap on the one left brings its layout and its looks back.
+        assert_eq!(f.press(Fixture::row(0, 0.0)), Click::Changed);
+        assert_eq!(f.config.profile_active(), "Default");
+        assert_eq!(f.config.shift(HOTBAR), [0, -32]);
+        assert_eq!(f.config.look(SCOREBOARD).scale, 70);
+        assert!(f.config.look(TOASTS).hidden);
+        // A name another profile has still makes nothing.
+        assert_eq!(f.press(g.add), Click::Pressed);
+        f.field.set_value("Fresh");
+        assert_eq!(f.press(p.main), Click::Nothing);
+        assert_eq!(f.config.profile_names(), ["Default", "Fresh"]);
+        assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
+    }
+
     /// The list scrolls when there are more profiles than it shows, and a tap reads the row it is on.
     #[test]
     fn the_list_scrolls_and_a_tap_reads_the_row_it_is_on() {
         let mut f = Fixture::new();
         for n in 0..12 {
-            assert!(f.config.save_profile_as(&format!("P{n:02}")));
+            assert!(f.config.new_profile(&format!("P{n:02}")));
         }
         let g = select(SIZE);
         // "Default" sorts first; "P11" is the one in use, last of 13 rows: 312 pixels in a list
@@ -1127,7 +1181,7 @@ mod tests {
     #[test]
     fn every_window_draws() {
         let mut f = Fixture::new();
-        assert!(f.config.save_profile_as("Other"));
+        assert!(f.config.new_profile("Other"));
         let g = select(SIZE);
         let profiles = f.draw((-1.0, -1.0)).vertices.len();
         assert!(profiles > 0);

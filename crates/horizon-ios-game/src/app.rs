@@ -115,6 +115,8 @@ fn ram_limit_mb() -> String {
 }
 
 pub fn main() {
+    // The start's clock, for the log's lines of how long each step took (startup_clock.rs).
+    horizon_client::startup_clock::begin();
     std::hint::black_box(&GAME_IDENTITY);
     let (home, private) = folders();
     let _ = std::fs::create_dir_all(&home);

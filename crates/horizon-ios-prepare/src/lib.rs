@@ -21,8 +21,11 @@ use std::path::{Component, Path, PathBuf};
 
 /// The recipe inside the zip.
 pub const RECIPE: &str = "ios-recipe.json";
-/// Which tables a zip holds (the recipe's SHA-256), in the zip and, once laid out, in the folder:
-/// the app's tables changed (an update) when they differ.
+/// Which tables a zip holds, in the zip and, once laid out, in the folder: the app's tables
+/// changed (an update) when they differ. CI names them by what they hold ([`pack`]'s `digest`: the
+/// canonical digest of the preparation), so an update that only changes the app's own code keeps
+/// the files the phone laid out; without one, by the recipe's SHA-256, which differs with every
+/// build (horizon-prepare does not write the same bytes twice).
 pub const ENGINE_ID: &str = "ios-engine-id";
 /// What the recipe's format is: bump when it changes.
 const FORMAT: u64 = 1;
@@ -129,14 +132,32 @@ fn object_path(minecraft: &Path, sha1: &str) -> PathBuf {
     minecraft.join("assets/objects").join(&sha1[..2]).join(sha1)
 }
 
+/// The id of tables with the content digest `digest` (64 hex digits: what
+/// `tools/prepare_output.py digest` says of the preparation, which counts what a file means and
+/// not its bytes) made for Minecraft `version` in this recipe format.
+fn id_of(digest: &str, version: &str) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(format!("format {FORMAT}\nminecraft {version}\ntables {digest}").as_bytes())
+    )
+}
+
 /// `resources` (horizon-prepare's folder for `version`) split over the official files in
 /// `minecraft` (the launcher layout): the generated files and the recipe, into the zip `out`.
+/// `digest` names the tables by their content (see [`ENGINE_ID`]); None names them by the
+/// recipe's bytes.
 pub fn pack(
     resources: &Path,
     minecraft: &Path,
     version: &str,
     out: &Path,
+    digest: Option<&str>,
 ) -> Result<Packed, String> {
+    if let Some(digest) = digest
+        && (digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(format!("The tables' digest is not 64 hex digits: {digest}"));
+    }
     // The client jar's members and the asset objects, by their SHA-256.
     let jar = client_jar(minecraft, version);
     let mut archive =
@@ -205,8 +226,11 @@ pub fn pack(
         .map_err(|e| e.to_string())?;
     zip.start_file(ENGINE_ID, options)
         .map_err(|e| e.to_string())?;
-    zip.write_all(format!("{:x}", Sha256::digest(recipe.as_bytes())).as_bytes())
-        .map_err(|e| e.to_string())?;
+    let id = match digest {
+        Some(digest) => id_of(&digest.to_ascii_lowercase(), version),
+        None => format!("{:x}", Sha256::digest(recipe.as_bytes())),
+    };
+    zip.write_all(id.as_bytes()).map_err(|e| e.to_string())?;
     zip.finish().map_err(|e| e.to_string())?;
     Ok(packed)
 }
@@ -347,13 +371,19 @@ pub fn assemble(
                 write_checked(entry, &target, sha)?;
             }
             Source::Object(sha1) => {
-                let mut from = object_path(minecraft, sha1);
-                let present = File::open(&from).and_then(sha256_of).ok();
-                if present.as_deref() != Some(sha.as_str()) {
-                    from = fetch_object(minecraft, sha1)?;
+                // The player's own download, read once (hundreds of megabytes of sounds: it was
+                // read twice, once to see whether it was whole); a missing or damaged object is
+                // fetched again, and never laid out.
+                let from = object_path(minecraft, sha1);
+                let whole = File::open(&from)
+                    .map_err(|e| format!("{}: {e}", from.display()))
+                    .and_then(|input| write_checked(input, &target, sha));
+                if whole.is_err() {
+                    let from = fetch_object(minecraft, sha1)?;
+                    let input =
+                        File::open(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+                    write_checked(input, &target, sha)?;
                 }
-                let input = File::open(&from).map_err(|e| format!("{}: {e}", from.display()))?;
-                write_checked(input, &target, sha)?;
             }
         }
         progress(done + 1, total);
@@ -501,7 +531,7 @@ mod tests {
         write(&resources.join("export.log"), b"work");
         write(&resources.join("classes/Oracle.class"), b"work");
         let engine = dir.join("engine-data.zip");
-        let packed = pack(&resources, &minecraft, "26.3", &engine).unwrap();
+        let packed = pack(&resources, &minecraft, "26.3", &engine, None).unwrap();
         assert_eq!(
             packed,
             Packed {
@@ -522,6 +552,76 @@ mod tests {
         write(&object_path(&minecraft, &sha1), b"damaged");
         assert!(assemble(&engine, &minecraft, &dir.join("again"), &|_, _| {}).is_err());
         assert!(!dir.join("again").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A small preparation with `facts` as one generated file, packed with `digest`, in a folder
+    /// of its own: the engine id its zip carries.
+    fn id_of_packed(name: &str, facts: &[u8], version: &str, digest: Option<&str>) -> String {
+        let dir = scratch(name);
+        let (resources, minecraft) = (dir.join("resources"), dir.join("minecraft"));
+        let jar = client_jar(&minecraft, version);
+        fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(File::create(&jar).unwrap());
+        zip.start_file(
+            "assets/minecraft/textures/stone.png",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"stone").unwrap();
+        zip.finish().unwrap();
+        write(
+            &resources.join("assets/minecraft/textures/stone.png"),
+            b"stone",
+        );
+        write(&resources.join("facts.json"), facts);
+        let engine = dir.join("engine-data.zip");
+        pack(&resources, &minecraft, version, &engine, digest).unwrap();
+        let id = engine_id(&engine).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        id
+    }
+
+    #[test]
+    fn tables_named_by_their_content_keep_their_id_when_only_the_bytes_differ() {
+        let digest = "ab".repeat(32);
+        let same =
+            |name: &str, facts: &[u8]| id_of_packed(name, facts, "26.3", Some(digest.as_str()));
+        // The same content in other bytes (key order, spacing): the id stays, so an update of
+        // the app that changed nothing in the tables keeps the files the phone laid out.
+        let first = same("id-a", b"{\"a\":1,\"b\":2}");
+        assert_eq!(first, same("id-b", b"{\"b\":2, \"a\":1}"));
+        assert_eq!(first.len(), 64);
+        // Not by the recipe's own bytes: without a digest they differ.
+        assert_ne!(
+            id_of_packed("id-c", b"{\"a\":1,\"b\":2}", "26.3", None),
+            id_of_packed("id-d", b"{\"b\":2, \"a\":1}", "26.3", None)
+        );
+        // Other content, another Minecraft, or another case of the same digest.
+        assert_ne!(
+            first,
+            id_of_packed("id-e", b"{}", "26.3", Some("cd".repeat(32).as_str()))
+        );
+        assert_ne!(
+            first,
+            id_of_packed("id-f", b"{}", "26.4", Some(digest.as_str()))
+        );
+        assert_eq!(
+            first,
+            id_of_packed("id-g", b"{}", "26.3", Some(digest.to_uppercase().as_str()))
+        );
+    }
+
+    #[test]
+    fn a_digest_that_is_not_a_digest_is_refused() {
+        let dir = scratch("bad-digest");
+        let (resources, minecraft) = (dir.join("resources"), dir.join("minecraft"));
+        let engine = dir.join("engine-data.zip");
+        let (junk, long) = ("zz".repeat(32), "ab".repeat(33));
+        for bad in ["", "abc", junk.as_str(), long.as_str()] {
+            let refused = pack(&resources, &minecraft, "26.3", &engine, Some(bad)).unwrap_err();
+            assert!(refused.contains("64 hex digits"), "{bad}: {refused}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

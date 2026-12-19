@@ -162,6 +162,28 @@ question before removing it says so, and if you'd rather not rebuild, turn it of
 instead. One compiled in with no file left has **Turn off** instead of Remove. Each row shows the
 project's icon (a resource pack added by hand shows its own `pack.png`).
 
+## Moving the HUD (Raised)
+
+**Raised** (Options > Controls > Touch > Raised) moves the HUD to where you want it. It lists your
+**profiles**: tap one to use it, and what you move, resize or hide afterwards is kept in it.
+**New** makes a profile that starts with the *default* layout (whatever the profile you were in had
+changed stays in that profile), **Rename** and **Delete** work on the one in use, and **...** opens
+the settings. **Move On Screen** (in a world) opens the editor over the game: drag the hotbar, chat,
+scoreboard and the rest where you want them, or tap one and nudge it a pixel with the arrows.
+
+Eight overlays can also be made smaller or bigger, or hidden: the scoreboard, boss bars, effects,
+action bar, titles, subtitles, toasts and player list. Tap one in the editor and a row appears under
+the arrows: **-** and **+** change its size from 30% to 150% in steps of 10, **Hide** takes it off the
+screen (a hidden one shows dimmed in the editor, marked "(hidden)", so you can pick it and press
+**Show**), and **Reset** puts its size and showing back. **Undo** takes back moves, sizes and hiding
+alike. An overlay is made bigger or smaller about the edge or corner it sits at (the scoreboard
+about its right edge, the boss bars about the middle of their top), so it stays where it was.
+
+The profiles are in `raised-profiles.json`, with each profile's sizes and hidden overlays; the
+mod's own file, `raised.json`, is as the mod writes it, and is not changed by sizes or hiding. A
+player who never uses them has the same files as before. **Reset Raised** on the Touch page puts
+everything back as the mod has it, with one profile: it asks for a second tap first.
+
 ## Device checklist
 
 Install the IPA beside any other build, then, in order:
@@ -184,5 +206,18 @@ Install the IPA beside any other build, then, in order:
 10. **Diagnostics:** Options > Diagnostics, export a ZIP and share it: the Files sheet opens.
 11. **Hardware:** a controller, and a keyboard and mouse if you have them.
 12. **Endurance:** play 15 minutes in one world, send the app to the background and bring it back.
+13. **Raised:** in a world open Options > Controls > Touch > Raised, tap **New**, name a profile
+    and check the HUD is the default; tap **Move On Screen**, drag the hotbar, tap the scoreboard
+    and make it smaller with **-**, hide the boss bars, press **Done**, and check both stay as set
+    after leaving and re-entering the world. Switch back to the first profile: its layout is as you
+    left it.
+14. **Start and update:** tap the icon: the screen is black for an instant, then the title appears
+    on its own with its background, before the game has finished loading (a tap on **Singleplayer**
+    or **Multiplayer** meanwhile waits and then opens it). Install the next build over this one:
+    its first start goes straight to the title, with no "laying out the game files" screen (only an
+    update that changes the game's tables lays them out again). `Horizon PE/logs/latest.log` has
+    the lines `Horizon: startup: ... ms after the app began` that say where the time went; if a
+    start ever ends while the title is up, the next one shows the plain black screen first (the
+    marker `horizon-early-title-pending` beside `options.txt`) and the one after is as usual.
 
 If anything fails, send the diagnostic ZIP (step 10) or `Horizon PE/logs` from the Files app.

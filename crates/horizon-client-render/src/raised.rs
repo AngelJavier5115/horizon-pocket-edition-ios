@@ -17,10 +17,19 @@
 //! The player may keep several layouts by name, **profiles**, and take one up at a time. They are
 //! Horizon's own, kept in `raised-profiles.json` beside the mod's file: the profile in use is
 //! the groups themselves, so what is moved is in it with nothing to copy, and the others are
-//! as they were when it was left.
+//! as they were when it was left. A new profile starts with the mod's default layout.
+//!
+//! Horizon adds a **look** to the overlays that stand alone on the screen (the scoreboard, the
+//! boss bars, the effects, the action bar, the titles, the subtitles, the toasts and the player
+//! list): a size, from [`SCALE_MIN`] to [`SCALE_MAX`] percent, and whether it shows. A look is
+//! part of a profile, as its groups are, and is kept in the same file; the mod's own file
+//! (`raised.json`) has none of it. A layer is drawn smaller or bigger about the point of its box
+//! it is anchored to, so one that stands at an edge stays there, and is then moved by its groups.
 //!
 //! This is the data and its arithmetic; the game moves what each layer draws by [`Config::shift`]
-//! (`game/interface/raised_hud.rs`), and the options page (`options_ui`) edits it.
+//! and sizes it by [`Config::look`] (`game/interface/raised_hud.rs`), and the options page
+//! (`options_ui`) edits it.
+use crate::hud::{Blend as DrawBlend, HudVertex};
 use crate::hud_layout::GuiDraw;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -446,6 +455,125 @@ pub struct Settings {
     pub selection_indicator: SelectionIndicator,
 }
 
+/// The size an element has when the player has not changed it, in percent.
+pub const SCALE_FULL: u8 = 100;
+/// The smallest and the biggest an element may be made, in percent.
+pub const SCALE_MIN: u8 = 30;
+pub const SCALE_MAX: u8 = 150;
+/// How far a step of the size buttons goes, in percent: sizes are kept to whole steps.
+pub const SCALE_STEP: u8 = 10;
+
+/// The layers that may be made bigger or smaller, or hidden: the overlays that stand alone on the
+/// screen. Not the hotbar, the chat and its text field (they take touches, and have sizes of
+/// their own), and not a mod's layers.
+pub const SIZEABLE: [&str; 8] = [
+    SCOREBOARD,
+    BOSSBAR,
+    EFFECTS,
+    ACTION_BAR,
+    TITLES,
+    CLOSED_CAPTIONS,
+    TOASTS,
+    PLAYER_LIST,
+];
+
+/// Whether layer `id` may be made bigger or smaller, or hidden.
+pub fn sizeable(id: &str) -> bool {
+    SIZEABLE.contains(&id)
+}
+
+/// `percent` as a size an element may have: the nearest whole step, from [`SCALE_MIN`] to
+/// [`SCALE_MAX`].
+pub fn snap_scale(percent: i64) -> u8 {
+    let step = i64::from(SCALE_STEP);
+    let nearest = percent
+        .saturating_add(step / 2)
+        .div_euclid(step)
+        .saturating_mul(step);
+    nearest.clamp(i64::from(SCALE_MIN), i64::from(SCALE_MAX)) as u8
+}
+
+/// How an overlay is drawn: its size, in percent, and whether it shows. Kept per profile, for the
+/// layers that are [`sizeable`]; an overlay the player has not changed has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Look {
+    pub scale: u8,
+    pub hidden: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            scale: SCALE_FULL,
+            hidden: false,
+        }
+    }
+}
+
+impl Look {
+    /// Whether this is how an overlay looks when the player has not changed it.
+    pub fn is_default(self) -> bool {
+        self == Self::default()
+    }
+
+    /// The size as the factor the overlay is drawn at.
+    pub fn factor(self) -> f32 {
+        f32::from(self.scale) / 100.0
+    }
+}
+
+/// A look as the profiles' file has it. A size that is not a number is the full size, one off
+/// the scale is brought onto it, and a showing that is not a boolean is shown: what the player
+/// wrote by hand is made the best of. Nothing but an entry that is not an object is lost.
+fn look_from_value(value: &serde_json::Value) -> Option<Look> {
+    let entry = value.as_object()?;
+    let scale = entry
+        .get("scale")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|scale| scale.is_finite())
+        .map_or(SCALE_FULL, |scale| snap_scale(scale.round() as i64));
+    let hidden = entry
+        .get("hidden")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    Some(Look { scale, hidden })
+}
+
+/// Every profile's looks (profile name, then layer id) from what the file holds under `looks`:
+/// what is not a look of a layer that is [`sizeable`], or is the look every layer has, is left out,
+/// and whatever is not an object makes none, so a bad section never costs the profiles.
+fn looks_from_value(value: &serde_json::Value) -> BTreeMap<String, BTreeMap<String, Look>> {
+    let mut out = BTreeMap::new();
+    let Some(profiles) = value.as_object() else {
+        return out;
+    };
+    for (profile, layers) in profiles {
+        let Some(layers) = layers.as_object() else {
+            continue;
+        };
+        let looks: BTreeMap<String, Look> = layers
+            .iter()
+            .filter(|(id, _)| sizeable(id))
+            .filter_map(|(id, entry)| Some((id.clone(), look_from_value(entry)?)))
+            .filter(|(_, look)| !look.is_default())
+            .collect();
+        if !looks.is_empty() {
+            out.insert(profile.clone(), looks);
+        }
+    }
+    out
+}
+
+/// The looks that are worth keeping: those of a layer that is [`sizeable`] that are not the
+/// look it has anyway.
+fn kept_looks(looks: &BTreeMap<String, Look>) -> BTreeMap<String, Look> {
+    looks
+        .iter()
+        .filter(|(id, look)| sizeable(id) && !look.is_default())
+        .map(|(id, look)| (id.clone(), *look))
+        .collect()
+}
+
 /// `Options`: the groups by name, and the settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -457,6 +585,11 @@ pub struct Config {
     /// `raised-profiles.json`, and the mod's file (`raised.json`) has none of it.
     #[serde(skip)]
     pub profiles: Profiles,
+    /// How the overlays of the profile in use look, by layer id: only those that are not as they
+    /// are unless the player changes them. Part of the profile, as the groups are, so it is in
+    /// `raised-profiles.json` too, and the mod's file has none of it.
+    #[serde(skip)]
+    pub looks: BTreeMap<String, Look>,
 }
 
 /// The file the profiles are kept in, beside the mod's own `raised.json`.
@@ -465,17 +598,34 @@ pub const PROFILES_FILE: &str = "raised-profiles.json";
 /// The name of the profile a fresh install has: the layout the mod starts with.
 pub const FIRST_PROFILE: &str = "Default";
 
-/// Layouts the player saved by name (`Config::groups` of each), and which one is in use.
+/// A layout saved by name: where the groups put the HUD's layers, and how the overlays look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub groups: BTreeMap<String, Group>,
+    pub looks: BTreeMap<String, Look>,
+}
+
+impl Layout {
+    /// What a new profile starts with: the mod's own groups, and every overlay as it is.
+    pub fn first() -> Self {
+        Self {
+            groups: default_groups(),
+            looks: BTreeMap::new(),
+        }
+    }
+}
+
+/// Layouts the player saved by name (the groups and the looks of each), and which one is in use.
 ///
-/// The one in use is not kept here: it is `Config::groups`, which is what the game draws, so what
-/// the player moves goes into it with nothing to copy. The others are as they were when it
-/// was left.
+/// The one in use is not kept here: it is `Config::groups` and `Config::looks`, which is what the
+/// game draws, so what the player moves or resizes goes into it with nothing to copy. The others
+/// are as they were when it was left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profiles {
     /// The name of the profile in use.
     pub active: String,
     /// The other profiles, by name.
-    pub others: BTreeMap<String, BTreeMap<String, Group>>,
+    pub others: BTreeMap<String, Layout>,
 }
 
 impl Default for Profiles {
@@ -487,21 +637,44 @@ impl Default for Profiles {
     }
 }
 
-/// What `raised-profiles.json` holds: every profile, the one in use too.
+/// The looks in `raised-profiles.json`: profile name, then layer id. Read leniently, as
+/// [`looks_from_value`] says, so what is wrong in them never fails the file; written only when
+/// there are some, so a file of a player who has none stays as it was.
+#[derive(Default, Serialize)]
+#[serde(transparent)]
+struct LooksFile(BTreeMap<String, BTreeMap<String, Look>>);
+
+impl LooksFile {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<'de> Deserialize<'de> for LooksFile {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(Self(looks_from_value(&value)))
+    }
+}
+
+/// What `raised-profiles.json` holds: every profile, the one in use too, and their looks.
 #[derive(Serialize, Deserialize)]
 struct ProfilesFile {
     #[serde(default)]
     active: String,
     #[serde(default)]
     profiles: BTreeMap<String, BTreeMap<String, Group>>,
+    #[serde(default, skip_serializing_if = "LooksFile::is_empty")]
+    looks: LooksFile,
 }
 
 impl Profiles {
-    /// The file's profiles, or the one a fresh install has for a file there is not or one that
-    /// does not read (that one is kept beside, as `Config::load` keeps the mod's).
-    fn load(path: &Path) -> Self {
+    /// The file's profiles, and the looks of the one in use, or the one a fresh install has for a
+    /// file there is not or one that does not read (that one is kept beside, as `Config::load`
+    /// keeps the mod's).
+    fn load(path: &Path) -> (Self, BTreeMap<String, Look>) {
         let Ok(bytes) = std::fs::read(path) else {
-            return Self::default();
+            return (Self::default(), BTreeMap::new());
         };
         match serde_json::from_slice::<ProfilesFile>(&bytes) {
             Ok(file) => {
@@ -511,29 +684,54 @@ impl Profiles {
                 } else {
                     active
                 };
-                let mut others = file.profiles;
+                let mut groups = file.profiles;
                 // The one in use is the layout in `raised.json`, whatever the file says of it.
-                others.remove(active);
-                others.retain(|name, _| !name.trim().is_empty());
-                Self {
-                    active: active.to_owned(),
-                    others,
-                }
+                groups.remove(active);
+                groups.retain(|name, _| !name.trim().is_empty());
+                let mut looks = file.looks.0;
+                let own = looks.remove(active).unwrap_or_default();
+                let others = groups
+                    .into_iter()
+                    .map(|(name, groups)| {
+                        let looks = looks.remove(&name).unwrap_or_default();
+                        (name, Layout { groups, looks })
+                    })
+                    .collect();
+                (
+                    Self {
+                        active: active.to_owned(),
+                        others,
+                    },
+                    own,
+                )
             }
             Err(_) => {
                 let _ = std::fs::write(path.with_extension("json.bad"), &bytes);
-                Self::default()
+                (Self::default(), BTreeMap::new())
             }
         }
     }
 
-    /// The file's text: every profile, with `layout` as the one in use.
-    fn to_json(&self, layout: &BTreeMap<String, Group>) -> String {
-        let mut profiles = self.others.clone();
+    /// The file's text: every profile, with `layout` and `looks` as the one in use.
+    fn to_json(&self, layout: &BTreeMap<String, Group>, looks: &BTreeMap<String, Look>) -> String {
+        let mut profiles = BTreeMap::new();
+        let mut kept = BTreeMap::new();
+        for (name, other) in &self.others {
+            profiles.insert(name.clone(), other.groups.clone());
+            let looks = kept_looks(&other.looks);
+            if !looks.is_empty() {
+                kept.insert(name.clone(), looks);
+            }
+        }
         profiles.insert(self.active.clone(), layout.clone());
+        let own = kept_looks(looks);
+        if !own.is_empty() {
+            kept.insert(self.active.clone(), own);
+        }
         let file = ProfilesFile {
             active: self.active.clone(),
             profiles,
+            looks: LooksFile(kept),
         };
         serde_json::to_string_pretty(&file).unwrap_or_default()
     }
@@ -570,6 +768,7 @@ impl Default for Config {
             groups: default_groups(),
             settings: Settings::default(),
             profiles: Profiles::default(),
+            looks: BTreeMap::new(),
         }
     }
 }
@@ -881,10 +1080,12 @@ impl Config {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    /// `Config.load`, and the profiles beside it.
+    /// `Config.load`, and the profiles beside it, with the looks of the one in use.
     pub fn load(path: &Path) -> Self {
         let mut config = Self::load_layout(path);
-        config.profiles = Profiles::load(&path.with_file_name(PROFILES_FILE));
+        let (profiles, looks) = Profiles::load(&path.with_file_name(PROFILES_FILE));
+        config.profiles = profiles;
+        config.looks = looks;
         config
     }
 
@@ -906,15 +1107,16 @@ impl Config {
     }
 
     /// `Config.save`, and the profiles beside it. The defaults write no file: there is nothing
-    /// of the player's to keep.
+    /// of the player's to keep. The looks are in the profiles' file, never the mod's.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let plain = self.groups == default_groups() && self.settings == Settings::default();
         if !plain || path.exists() {
             write_whole(path, &self.to_json())?;
         }
         let profiles = path.with_file_name(PROFILES_FILE);
-        if self.profiles != Profiles::default() || profiles.exists() {
-            write_whole(&profiles, &self.profiles.to_json(&self.groups))?;
+        if self.profiles != Profiles::default() || !self.looks.is_empty() || profiles.exists() {
+            let text = self.profiles.to_json(&self.groups, &self.looks);
+            write_whole(&profiles, &text)?;
         }
         Ok(())
     }
@@ -938,28 +1140,36 @@ impl Config {
     }
 
     /// Takes up profile `name`: what is on screen goes back into the one that was in use, and
-    /// the HUD is as `name` left it. False, and nothing changes, for the one in use or one there
-    /// is not.
+    /// the HUD is as `name` left it, its overlays' looks too. False, and nothing changes, for the
+    /// one in use or one there is not.
     pub fn use_profile(&mut self, name: &str) -> bool {
         let Some(next) = self.profiles.others.remove(name) else {
             return false;
         };
-        let left = std::mem::replace(&mut self.groups, next);
+        let left = Layout {
+            groups: std::mem::replace(&mut self.groups, next.groups),
+            looks: std::mem::replace(&mut self.looks, next.looks),
+        };
         let was = std::mem::replace(&mut self.profiles.active, name.to_owned());
         self.profiles.others.insert(was, left);
         true
     }
 
-    /// Saves what is on screen as a new profile `name`, and the HUD goes on in it. The one that
-    /// was in use is as it is now. False, and nothing changes, for a blank name or one a profile
-    /// has.
-    pub fn save_profile_as(&mut self, name: &str) -> bool {
+    /// Starts a new profile `name` with the mod's default layout and every overlay as it is, and
+    /// the HUD goes on in it. The one that was in use is kept as it is now, its overlays' looks
+    /// too. False, and nothing changes, for a blank name or one a profile has.
+    pub fn new_profile(&mut self, name: &str) -> bool {
         let name = name.trim();
         if name.is_empty() || self.profile_named(name) {
             return false;
         }
+        let fresh = Layout::first();
+        let left = Layout {
+            groups: std::mem::replace(&mut self.groups, fresh.groups),
+            looks: std::mem::replace(&mut self.looks, fresh.looks),
+        };
         let was = std::mem::replace(&mut self.profiles.active, name.to_owned());
-        self.profiles.others.insert(was, self.groups.clone());
+        self.profiles.others.insert(was, left);
         true
     }
 
@@ -974,8 +1184,8 @@ impl Config {
         true
     }
 
-    /// Deletes the profile in use; the one listed after it (before it, for the last) is taken
-    /// up. False, and nothing changes, when it is the only one.
+    /// Deletes the profile in use, its overlays' looks with it; the one listed after it (before
+    /// it, for the last) is taken up. False, and nothing changes, when it is the only one.
     pub fn delete_profile(&mut self) -> bool {
         let names = self.profile_names();
         let Some(at) = names.iter().position(|name| *name == self.profiles.active) else {
@@ -984,12 +1194,73 @@ impl Config {
         let next = names
             .get(at + 1)
             .or_else(|| at.checked_sub(1).and_then(|before| names.get(before)));
-        let Some(groups) = next.and_then(|next| self.profiles.others.remove(next)) else {
+        let Some(layout) = next.and_then(|next| self.profiles.others.remove(next)) else {
             return false;
         };
         self.profiles.active = next.cloned().unwrap_or_default();
-        self.groups = groups;
+        self.groups = layout.groups;
+        self.looks = layout.looks;
         true
+    }
+
+    /// How overlay `id` of the profile in use looks: as it does unless the player changed it. A
+    /// layer that is not [`sizeable`] always looks as it does.
+    pub fn look(&self, id: &str) -> Look {
+        if !sizeable(id) {
+            return Look::default();
+        }
+        self.looks.get(id).copied().unwrap_or_default()
+    }
+
+    /// Keeps overlay `id`'s look as `look`, and nothing at all for the look every layer has.
+    fn keep_look(&mut self, id: &str, look: Look) {
+        if look.is_default() {
+            self.looks.remove(id);
+        } else {
+            self.looks.insert(id.to_owned(), look);
+        }
+    }
+
+    /// Makes overlay `id` `percent` of its size, to the nearest whole step within
+    /// [`SCALE_MIN`] and [`SCALE_MAX`]. False, and nothing changes, for a layer that is not
+    /// [`sizeable`].
+    pub fn set_scale(&mut self, id: &str, percent: i32) -> bool {
+        if !sizeable(id) {
+            return false;
+        }
+        let look = Look {
+            scale: snap_scale(i64::from(percent)),
+            ..self.look(id)
+        };
+        self.keep_look(id, look);
+        true
+    }
+
+    /// Makes overlay `id` one step bigger (smaller, for `up` false) than it is, no further than
+    /// the ends of the scale. False, and nothing changes, for a layer that is not [`sizeable`].
+    pub fn step_scale(&mut self, id: &str, up: bool) -> bool {
+        let step = i32::from(SCALE_STEP);
+        let now = i32::from(self.look(id).scale);
+        self.set_scale(id, if up { now + step } else { now - step })
+    }
+
+    /// Shows overlay `id`, or hides it. False, and nothing changes, for a layer that is not
+    /// [`sizeable`].
+    pub fn set_hidden(&mut self, id: &str, hidden: bool) -> bool {
+        if !sizeable(id) {
+            return false;
+        }
+        let look = Look {
+            hidden,
+            ..self.look(id)
+        };
+        self.keep_look(id, look);
+        true
+    }
+
+    /// Puts overlay `id` back as it is unless the player changes it: its full size, showing.
+    pub fn reset_look(&mut self, id: &str) {
+        self.looks.remove(id);
     }
 }
 
@@ -1119,6 +1390,140 @@ pub fn stand_in(id: &str, width: f32, height: f32) -> Option<Rect> {
         TOASTS => [w - 160.0, 0.0, 160.0, 32.0],
         _ => return None,
     })
+}
+
+/// Where layer `id` is anchored in the registry: the edge or corner its box stays at when it is
+/// made bigger or smaller.
+pub fn anchor(id: &str) -> Position {
+    layer_info(id).map_or(Position::None, |layer| layer.position)
+}
+
+/// The point of `rect` a layer anchored at `position` is drawn bigger or smaller about: a corner
+/// for a corner, the middle of an edge for an edge, the middle for none. What stands at an edge of
+/// the screen stays there.
+pub fn pivot(position: Position, [x, y, w, h]: Rect) -> [f32; 2] {
+    let (left, top, right, bottom) = (x, y, x + w, y + h);
+    let (middle_x, middle_y) = (x + w / 2.0, y + h / 2.0);
+    match position {
+        Position::None => [middle_x, middle_y],
+        Position::Left => [left, middle_y],
+        Position::Right => [right, middle_y],
+        Position::Top => [middle_x, top],
+        Position::Bottom => [middle_x, bottom],
+        Position::TopLeft => [left, top],
+        Position::TopRight => [right, top],
+        Position::BottomLeft => [left, bottom],
+        Position::BottomRight => [right, bottom],
+    }
+}
+
+/// `point` after everything is drawn `factor` times its size about `pivot`.
+pub fn scale_point(point: [f32; 2], pivot: [f32; 2], factor: f32) -> [f32; 2] {
+    [
+        pivot[0] + (point[0] - pivot[0]) * factor,
+        pivot[1] + (point[1] - pivot[1]) * factor,
+    ]
+}
+
+/// `rect` after everything is drawn `factor` times its size about `pivot`.
+pub fn scale_rect([x, y, w, h]: Rect, pivot: [f32; 2], factor: f32) -> Rect {
+    let [x, y] = scale_point([x, y], pivot, factor);
+    [x, y, w * factor, h * factor]
+}
+
+/// Where the box `rect` of overlay `id` stands once it has `look`: drawn bigger or smaller about the
+/// point of it that the layer is anchored to (before the groups move it). The box as it is for a
+/// layer that is not [`sizeable`] or one at its full size.
+pub fn looked_rect(id: &str, look: Look, rect: Rect) -> Rect {
+    if !sizeable(id) || look.scale == SCALE_FULL {
+        return rect;
+    }
+    scale_rect(rect, pivot(anchor(id), rect), look.factor())
+}
+
+/// An item's scissor (x, y, width, height in device pixels) after everything is drawn `factor`
+/// times its size about `pivot`, a point in device pixels. Its edges go outwards to whole pixels,
+/// so no row of the item is cut, and none is left of the screen's corner.
+pub fn scale_scissor(rect: [u32; 4], pivot: [f32; 2], factor: f32) -> [u32; 4] {
+    let edges = |at: u32, len: u32, about: f32| {
+        let (from, to) = (at as f32, at as f32 + len as f32);
+        let from = (about + (from - about) * factor).floor().max(0.0);
+        let to = (about + (to - about) * factor).ceil().max(0.0);
+        // A scissor with no width or no height shows nothing, and keeps showing nothing.
+        let len = if len == 0 {
+            0
+        } else {
+            (to - from).max(0.0) as u32
+        };
+        (from as u32, len)
+    };
+    let (x, w) = edges(rect[0], rect[2], pivot[0]);
+    let (y, h) = edges(rect[1], rect[3], pivot[1]);
+    [x, y, w, h]
+}
+
+/// What is drawn bigger or smaller about `pivot` (GUI pixels): the vertices' places, and the
+/// scissors of the items among them (`blends`, those of the same run), which are in pixels of
+/// `gui_scale` to a GUI pixel. A `factor` of one changes nothing, and costs nothing.
+pub fn resize_run(
+    vertices: &mut [HudVertex],
+    blends: &mut [(std::ops::Range<u32>, DrawBlend)],
+    gui_scale: f32,
+    pivot: [f32; 2],
+    factor: f32,
+) {
+    if factor == 1.0 {
+        return;
+    }
+    for vertex in vertices {
+        vertex.pos = scale_point(vertex.pos, pivot, factor);
+    }
+    let pixels = pivot.map(|v| v * gui_scale);
+    for (_, blend) in blends {
+        if let DrawBlend::Depth(rect) | DrawBlend::DepthGlint(rect) = blend {
+            *rect = scale_scissor(*rect, pixels, factor);
+        }
+    }
+}
+
+/// Takes away what was drawn since the vertex `first_vertex` and the run `first_blend`: the
+/// vertices, and the runs of them, one that began before cut where the vertices now end.
+pub fn discard_run(
+    vertices: &mut Vec<HudVertex>,
+    blends: &mut Vec<(std::ops::Range<u32>, DrawBlend)>,
+    first_vertex: usize,
+    first_blend: usize,
+) {
+    vertices.truncate(first_vertex);
+    blends.truncate(first_blend);
+    let end = vertices.len() as u32;
+    // A run that goes on from before the layer into it was joined to the run before it.
+    while let Some((range, _)) = blends.last_mut() {
+        if range.start >= end {
+            blends.pop();
+        } else {
+            range.end = range.end.min(end);
+            break;
+        }
+    }
+}
+
+/// How much of its colour a hidden overlay keeps in Raised's editor, in percent: it shows there so
+/// it can be picked and shown again, but is plainly not drawn for the game.
+pub const HIDDEN_ALPHA: u32 = 35;
+
+/// `color` (as `hud::rgba` packs it) with `percent` of its opacity.
+pub fn dimmed(color: u32, percent: u32) -> u32 {
+    let alpha = color >> 24;
+    let alpha = (alpha * percent.min(100) + 50) / 100;
+    (color & 0x00FF_FFFF) | (alpha << 24)
+}
+
+/// Every vertex of `vertices` with `percent` of its opacity.
+pub fn dim_run(vertices: &mut [HudVertex], percent: u32) {
+    for vertex in vertices {
+        vertex.color = dimmed(vertex.color, percent);
+    }
 }
 
 #[cfg(test)]
@@ -1377,7 +1782,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A profile is a layout saved by name: taking one up changes the HUD at once, and what the
+    /// A profile is a layout kept by name: taking one up changes the HUD at once, and what the
     /// player moves afterwards is kept in the one in use.
     #[test]
     fn a_profile_is_a_layout_saved_by_name_and_taking_it_up_changes_the_hud() {
@@ -1388,8 +1793,8 @@ mod tests {
         assert!(!config.use_profile("Default"));
         assert!(!config.use_profile("Nowhere"));
         assert!(!config.delete_profile());
-        // A new profile is what is on screen; the HUD goes on in it.
-        assert!(config.save_profile_as("  Wide  "));
+        // A new profile starts with the default layout; the HUD goes on in it.
+        assert!(config.new_profile("  Wide  "));
         assert_eq!(config.profile_names(), ["Default", "Wide"]);
         assert_eq!(config.profile_active(), "Wide");
         assert_eq!(config.shift(HOTBAR), [0, -2]);
@@ -1403,7 +1808,7 @@ mod tests {
         assert_eq!(config.shift(HOTBAR), [0, -32]);
         // A name that is blank or taken (its own too) makes and renames nothing.
         for name in ["", "   ", "Default", "Wide"] {
-            assert!(!config.save_profile_as(name), "{name:?}");
+            assert!(!config.new_profile(name), "{name:?}");
             assert!(!config.rename_profile(name), "{name:?}");
         }
         assert_eq!(config.profile_names(), ["Default", "Wide"]);
@@ -1417,7 +1822,7 @@ mod tests {
         assert_eq!(config.profile_active(), "Default");
         assert_eq!(config.shift(HOTBAR), [0, -2]);
         for name in ["Gamma", "Alpha"] {
-            assert!(config.save_profile_as(name));
+            assert!(config.new_profile(name));
         }
         assert_eq!(config.profile_names(), ["Alpha", "Default", "Gamma"]);
         assert!(config.use_profile("Default"));
@@ -1428,7 +1833,7 @@ mod tests {
         assert_eq!(config.profile_names(), ["Alpha"]);
         // Settings are the player's whole, not a profile's.
         let mut config = Config::default();
-        config.save_profile_as("Other");
+        config.new_profile("Other");
         config.settings.selection_indicator = SelectionIndicator::None;
         assert!(config.use_profile("Default"));
         assert_eq!(
@@ -1459,7 +1864,7 @@ mod tests {
         assert_eq!(old.shift(HOTBAR), [0, -9]);
         // Profiles come back as they were left, the one in use and the others.
         let mut config = Config::default();
-        assert!(config.save_profile_as("Compact"));
+        assert!(config.new_profile("Compact"));
         config = config.placed(HOTBAR, [0, -9]);
         config.save(&path).unwrap();
         assert!(profiles.exists());
@@ -1470,10 +1875,10 @@ mod tests {
         assert_eq!(loaded.shift(HOTBAR), [0, -11]);
         assert!(loaded.use_profile("Default"));
         assert_eq!(loaded.shift(HOTBAR), [0, -2]);
-        // The default layout with a profile saved is still kept, with no layout file to write.
+        // The default layout with a profile made is still kept, with no layout file to write.
         let _ = std::fs::remove_file(&path);
         let mut spare = Config::default();
-        assert!(spare.save_profile_as("Spare"));
+        assert!(spare.new_profile("Spare"));
         spare.save(&path).unwrap();
         assert!(!path.exists());
         assert_eq!(Config::load(&path), spare);
@@ -1675,6 +2080,7 @@ mod tests {
             )]),
             settings: Settings::default(),
             profiles: Profiles::default(),
+            looks: BTreeMap::new(),
         }
     }
 
@@ -1766,6 +2172,7 @@ mod tests {
             groups: BTreeMap::new(),
             settings: Settings::default(),
             profiles: Profiles::default(),
+            looks: BTreeMap::new(),
         };
         // A group whose offset is nothing across, with layers that go that way.
         let mut quiet = mixed();
@@ -1822,5 +2229,739 @@ mod tests {
             }
         }
         assert_eq!(stand_in(UNKNOWN, 400.0, 225.0), None);
+    }
+
+    fn vertex(x: f32, y: f32, color: u32) -> HudVertex {
+        HudVertex {
+            pos: [x, y],
+            uv: [0.0, 0.0],
+            color,
+            depth: 0.0,
+            glint_uv: [0.0, 0.0],
+            text: 0,
+        }
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    fn near_rect(a: Rect, b: Rect) -> bool {
+        a.iter().zip(b).all(|(a, b)| near(*a, b))
+    }
+
+    /// A new profile starts with the default layout, and the one it leaves is kept as it was, the
+    /// looks of its overlays with its groups.
+    #[test]
+    fn a_new_profile_starts_with_the_default_layout_and_the_one_it_leaves_is_kept() {
+        let mut config = Config::default().placed(HOTBAR, [0, -30]);
+        assert!(config.set_scale(SCOREBOARD, 80));
+        assert!(config.set_hidden(TOASTS, true));
+        let left = config.clone();
+        assert!(config.new_profile("  Fresh "));
+        assert_eq!(config.profile_active(), "Fresh");
+        assert_eq!(config.groups, default_groups());
+        assert!(config.looks.is_empty());
+        assert_eq!(config.look(SCOREBOARD), Look::default());
+        assert_eq!(
+            config.shift(HOTBAR),
+            [0, -2],
+            "the HUD is the default at once"
+        );
+        // The one it left is as it was.
+        assert!(config.use_profile("Default"));
+        assert_eq!(config.groups, left.groups);
+        assert_eq!(config.looks, left.looks);
+        assert_eq!(config.shift(HOTBAR), [0, -32]);
+        assert_eq!(config.look(SCOREBOARD).scale, 80);
+        assert!(config.look(TOASTS).hidden);
+        // Another starts from the default too, not from where this one is.
+        assert!(config.new_profile("Second"));
+        assert_eq!(config.groups, default_groups());
+        assert!(config.looks.is_empty());
+        assert_eq!(config.profile_names(), ["Default", "Fresh", "Second"]);
+        // The first one made is still the default it started as.
+        assert!(config.use_profile("Fresh"));
+        assert_eq!(config.groups, default_groups());
+        assert!(config.looks.is_empty());
+        // A blank name, or one a profile has (its own too), makes nothing.
+        let before = config.clone();
+        for name in ["", "  ", "Default", "Fresh", "Second", " Second "] {
+            assert!(!config.new_profile(name), "{name:?}");
+        }
+        assert_eq!(config, before);
+        // The settings are the player's whole.
+        config.settings.selection_indicator = SelectionIndicator::Patch;
+        assert!(config.new_profile("Third"));
+        assert_eq!(
+            config.settings.selection_indicator,
+            SelectionIndicator::Patch
+        );
+    }
+
+    #[test]
+    fn a_size_is_snapped_to_whole_steps_within_the_ends() {
+        for (percent, snapped) in [
+            (0, 30),
+            (29, 30),
+            (30, 30),
+            (34, 30),
+            (35, 40),
+            (84, 80),
+            (85, 90),
+            (100, 100),
+            (149, 150),
+            (150, 150),
+            (151, 150),
+            (-5, 30),
+            (i64::MAX, 150),
+            (i64::MIN, 30),
+        ] {
+            assert_eq!(snap_scale(percent), snapped, "{percent}");
+        }
+        assert_eq!(
+            (SCALE_MIN, SCALE_MAX, SCALE_STEP, SCALE_FULL),
+            (30, 150, 10, 100)
+        );
+        assert_eq!(Look::default().factor(), 1.0);
+        assert_eq!(
+            Look {
+                scale: 50,
+                hidden: true
+            }
+            .factor(),
+            0.5
+        );
+        assert!(Look::default().is_default());
+        assert!(
+            !Look {
+                scale: 100,
+                hidden: true
+            }
+            .is_default()
+        );
+        assert!(
+            !Look {
+                scale: 90,
+                hidden: false
+            }
+            .is_default()
+        );
+    }
+
+    /// Only the overlays that stand alone have a look; setting one for any other layer is refused.
+    #[test]
+    fn only_the_overlays_that_stand_alone_have_a_look_and_a_default_one_is_not_kept() {
+        let mut config = Config::default();
+        for id in SIZEABLE {
+            assert!(sizeable(id), "{id}");
+            assert!(PLACEABLE.contains(&id), "{id} can be dragged");
+            assert!(layer_info(id).is_some(), "{id}");
+        }
+        assert_eq!(SIZEABLE.len(), 8);
+        for id in [
+            HOTBAR,
+            CHAT,
+            CHAT_INPUT,
+            UNKNOWN,
+            "compass:bar",
+            "minecraft:made_up",
+            "",
+        ] {
+            assert!(!sizeable(id), "{id}");
+            assert!(!config.set_scale(id, 50), "{id}");
+            assert!(!config.set_hidden(id, true), "{id}");
+            assert!(!config.step_scale(id, true), "{id}");
+            assert!(!config.step_scale(id, false), "{id}");
+            assert_eq!(config.look(id), Look::default(), "{id}");
+        }
+        assert!(config.looks.is_empty(), "nothing was kept");
+        // A look put there by hand is not read.
+        let slipped = Look {
+            scale: 50,
+            hidden: true,
+        };
+        config.looks.insert(HOTBAR.to_owned(), slipped);
+        assert_eq!(config.look(HOTBAR), Look::default());
+        config.looks.clear();
+        // A size, a step at a time, and a showing of its own.
+        assert!(config.set_scale(SCOREBOARD, 80));
+        assert_eq!(config.look(SCOREBOARD).scale, 80);
+        assert!(config.step_scale(SCOREBOARD, false));
+        assert_eq!(config.look(SCOREBOARD).scale, 70);
+        assert!(config.step_scale(SCOREBOARD, true));
+        assert!(config.step_scale(SCOREBOARD, true));
+        assert_eq!(config.look(SCOREBOARD).scale, 90);
+        assert!(config.set_hidden(SCOREBOARD, true));
+        assert_eq!(
+            config.look(SCOREBOARD),
+            Look {
+                scale: 90,
+                hidden: true
+            }
+        );
+        assert_eq!(config.look(TOASTS), Look::default(), "the others stand");
+        // The ends.
+        for (asked, kept) in [
+            (5, 30),
+            (-40, 30),
+            (1000, 150),
+            (i32::MAX, 150),
+            (i32::MIN, 30),
+        ] {
+            assert!(config.set_scale(SCOREBOARD, asked));
+            assert_eq!(config.look(SCOREBOARD).scale, kept, "{asked}");
+        }
+        assert!(config.set_scale(SCOREBOARD, 30));
+        assert!(config.step_scale(SCOREBOARD, false));
+        assert_eq!(
+            config.look(SCOREBOARD).scale,
+            SCALE_MIN,
+            "no less than the least"
+        );
+        assert!(config.set_scale(SCOREBOARD, 150));
+        assert!(config.step_scale(SCOREBOARD, true));
+        assert_eq!(
+            config.look(SCOREBOARD).scale,
+            SCALE_MAX,
+            "no more than the most"
+        );
+        // The look every overlay has keeps no entry.
+        assert!(config.set_scale(SCOREBOARD, 100));
+        assert_eq!(config.looks.len(), 1, "still hidden");
+        assert!(config.set_hidden(SCOREBOARD, false));
+        assert!(config.looks.is_empty());
+        // Reset puts one back, size and showing both.
+        assert!(config.set_scale(EFFECTS, 50));
+        assert!(config.set_hidden(EFFECTS, true));
+        assert!(config.set_hidden(TITLES, true));
+        config.reset_look(EFFECTS);
+        assert_eq!(config.look(EFFECTS), Look::default());
+        assert!(config.look(TITLES).hidden, "only that overlay");
+        assert_eq!(config.looks.len(), 1);
+        config.reset_look(HOTBAR);
+        config.reset_look("nowhere");
+        assert_eq!(config.looks.len(), 1);
+        // Reset Raised: the defaults have none.
+        assert!(Config::default().looks.is_empty());
+    }
+
+    /// Each profile has the looks it was left with: taking up, making, renaming and deleting
+    /// carry them along with the groups.
+    #[test]
+    fn looks_go_with_their_profile() {
+        let look = |scale, hidden| Look { scale, hidden };
+        let mut config = Config::default();
+        assert!(config.set_scale(SCOREBOARD, 70));
+        assert!(config.new_profile("B"));
+        assert!(config.set_hidden(TOASTS, true));
+        assert!(config.new_profile("C"));
+        assert!(config.set_scale(EFFECTS, 120));
+        assert_eq!(
+            config.looks,
+            BTreeMap::from([(EFFECTS.to_owned(), look(120, false))])
+        );
+        assert!(config.use_profile("Default"));
+        assert_eq!(
+            config.looks,
+            BTreeMap::from([(SCOREBOARD.to_owned(), look(70, false))])
+        );
+        assert!(config.use_profile("B"));
+        assert_eq!(
+            config.looks,
+            BTreeMap::from([(TOASTS.to_owned(), look(100, true))])
+        );
+        // A rename is only a name: the looks stay with it.
+        assert!(config.rename_profile("Bee"));
+        assert_eq!(config.look(TOASTS), look(100, true));
+        assert!(config.use_profile("C"));
+        assert_eq!(config.look(EFFECTS), look(120, false));
+        assert_eq!(config.look(TOASTS), Look::default());
+        // Deleting a profile takes its looks with it, and takes up the next one's.
+        assert_eq!(config.profile_names(), ["Bee", "C", "Default"]);
+        assert!(config.delete_profile());
+        assert_eq!(config.profile_active(), "Default");
+        assert_eq!(config.look(SCOREBOARD), look(70, false));
+        assert_eq!(config.look(EFFECTS), Look::default());
+        assert_eq!(config.profile_names(), ["Bee", "Default"]);
+        assert!(
+            config
+                .profiles
+                .others
+                .values()
+                .all(|other| { !other.looks.contains_key(EFFECTS) })
+        );
+        // Dragging keeps what the layer looks like.
+        let moved = config.placed(SCOREBOARD, [-4, 6]);
+        assert_eq!(moved.looks, config.looks);
+        assert_eq!(moved.shift(SCOREBOARD), [-4, 6]);
+    }
+
+    /// The looks are in the profiles' file; the mod's file is the mod's, as it is, and a player with
+    /// no looks has the files they had.
+    #[test]
+    fn looks_are_kept_in_the_profiles_file_and_the_mods_file_stays_the_mods() {
+        let dir = std::env::temp_dir().join(format!("horizon-raised-looks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let profiles = dir.join(PROFILES_FILE);
+        // Nothing the player made: no file, and no new one for the looks.
+        let plain = Config::default();
+        plain.save(&path).unwrap();
+        assert!(!path.exists());
+        assert!(!profiles.exists());
+        // The mod's file is the same text with or without looks.
+        let mut looked = plain.clone();
+        assert!(looked.set_scale(SCOREBOARD, 80));
+        assert!(looked.set_hidden(TOASTS, true));
+        assert_eq!(looked.to_json(), plain.to_json());
+        assert!(!looked.to_json().contains("looks"));
+        assert!(!looked.to_json().contains("scale"));
+        let mut altered = Config::default();
+        altered.set_offset("Default", None, Some(9));
+        let mut altered_looked = altered.clone();
+        assert!(altered_looked.set_scale(BOSSBAR, 60));
+        assert_eq!(altered_looked.to_json(), altered.to_json());
+        // Looks alone are enough for the profiles' file, and not for the mod's.
+        looked.save(&path).unwrap();
+        assert!(!path.exists(), "the groups are the mod's own");
+        assert!(profiles.exists());
+        let text = std::fs::read_to_string(&profiles).unwrap();
+        assert!(text.contains("\"looks\""), "{text}");
+        assert!(text.contains("\"minecraft:scoreboard\""), "{text}");
+        assert!(text.contains("\"scale\": 80"), "{text}");
+        assert!(text.contains("\"hidden\": true"), "{text}");
+        assert_eq!(Config::load(&path), looked);
+        // The looks of every profile come back, the one in use and the others.
+        let mut many = Config::default();
+        assert!(many.set_scale(BOSSBAR, 60));
+        assert!(many.new_profile("Two"));
+        assert!(many.set_hidden(PLAYER_LIST, true));
+        many.save(&path).unwrap();
+        let back = Config::load(&path);
+        assert_eq!(back, many);
+        assert_eq!(back.profile_active(), "Two");
+        assert!(back.look(PLAYER_LIST).hidden);
+        assert_eq!(back.profiles.others["Default"].looks[BOSSBAR].scale, 60);
+        // Put back as the player had none: the file is written without them.
+        let mut bare = back.clone();
+        bare.reset_look(PLAYER_LIST);
+        assert!(bare.use_profile("Default"));
+        bare.reset_look(BOSSBAR);
+        bare.save(&path).unwrap();
+        assert!(
+            !std::fs::read_to_string(&profiles)
+                .unwrap()
+                .contains("looks")
+        );
+        assert_eq!(Config::load(&path), bare);
+        // A file from before the looks reads, with none.
+        std::fs::write(
+            &profiles,
+            r#"{ "active": "A", "profiles": { "A": {}, "B": {} } }"#,
+        )
+        .unwrap();
+        let old = Config::load(&path);
+        assert_eq!(old.profile_names(), ["A", "B"]);
+        assert!(old.looks.is_empty());
+        assert!(old.profiles.others["B"].looks.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// With no looks, the profiles' file is written as it always was.
+    #[test]
+    fn the_profiles_file_of_a_player_with_no_looks_is_as_it_was() {
+        /// What the file was before it held the looks.
+        #[derive(Serialize)]
+        struct Before {
+            active: String,
+            profiles: BTreeMap<String, BTreeMap<String, Group>>,
+        }
+        let mut config = Config::default();
+        config.set_offset("Default", None, Some(9));
+        assert!(config.new_profile("Wide"));
+        config = config.placed(HOTBAR, [0, -12]);
+        assert!(config.new_profile("Tall"));
+        let mut profiles = BTreeMap::new();
+        for (name, other) in &config.profiles.others {
+            profiles.insert(name.clone(), other.groups.clone());
+        }
+        profiles.insert(config.profiles.active.clone(), config.groups.clone());
+        let before = Before {
+            active: config.profiles.active.clone(),
+            profiles,
+        };
+        let now = config.profiles.to_json(&config.groups, &config.looks);
+        assert_eq!(now, serde_json::to_string_pretty(&before).unwrap());
+        assert!(!now.contains("looks"));
+    }
+
+    /// What is wrong in the looks of the file never costs the profiles: an entry is made the best
+    /// of, or left out.
+    #[test]
+    fn a_bad_looks_section_costs_no_profile() {
+        let dir = std::env::temp_dir().join(format!("horizon-raised-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let profiles = dir.join(PROFILES_FILE);
+        let look = |scale, hidden| Look { scale, hidden };
+        std::fs::write(
+            &profiles,
+            r#"{
+              "active": "A",
+              "profiles": { "A": {}, "B": {}, "C": {} },
+              "looks": {
+                "A": {
+                  "minecraft:scoreboard": { "scale": 85, "hidden": true },
+                  "minecraft:toasts": { "scale": 900 },
+                  "minecraft:effects": { "scale": -3, "hidden": "yes" },
+                  "minecraft:hotbar": { "scale": 50 },
+                  "mymod:bar": { "scale": 50, "hidden": true },
+                  "minecraft:titles": { "scale": 100, "hidden": false },
+                  "minecraft:bossbar": 7,
+                  "minecraft:action_bar": { "scale": "big" },
+                  "minecraft:player_list": {}
+                },
+                "B": [1, 2],
+                "C": { "minecraft:scoreboard": { "scale": 60.4 } },
+                "Nobody": { "minecraft:scoreboard": { "scale": 50 } }
+              }
+            }"#,
+        )
+        .unwrap();
+        let read = Config::load(&path);
+        assert_eq!(read.profile_names(), ["A", "B", "C"]);
+        assert_eq!(
+            read.looks,
+            BTreeMap::from([
+                (SCOREBOARD.to_owned(), look(90, true)),
+                (TOASTS.to_owned(), look(150, false)),
+                (EFFECTS.to_owned(), look(30, false)),
+            ]),
+            "brought onto the scale, and what is not an overlay's is left out"
+        );
+        assert!(read.profiles.others["B"].looks.is_empty());
+        assert_eq!(
+            read.profiles.others["C"].looks,
+            BTreeMap::from([(SCOREBOARD.to_owned(), look(60, false))])
+        );
+        assert!(!profiles.with_extension("json.bad").exists());
+        // Whatever shape the section has, the profiles are read, and no file is kept as bad.
+        for section in [
+            "null",
+            "5",
+            "\"looks\"",
+            "[]",
+            "[{}]",
+            "true",
+            "{}",
+            "{ \"A\": 1 }",
+        ] {
+            std::fs::write(
+                &profiles,
+                format!(r#"{{ "active": "A", "profiles": {{ "A": {{}}, "B": {{}} }}, "looks": {section} }}"#),
+            )
+            .unwrap();
+            let read = Config::load(&path);
+            assert_eq!(read.profile_names(), ["A", "B"], "{section}");
+            assert!(read.looks.is_empty(), "{section}");
+            assert!(!profiles.with_extension("json.bad").exists(), "{section}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_layer_is_made_bigger_or_smaller_about_the_point_of_its_box_it_is_anchored_to() {
+        let rect = [100.0, 40.0, 60.0, 20.0];
+        // Left, top, right, bottom, and the middles: 100, 40, 160, 60 and 130, 50.
+        let expect = [
+            (Position::None, [130.0, 50.0]),
+            (Position::Left, [100.0, 50.0]),
+            (Position::Right, [160.0, 50.0]),
+            (Position::Top, [130.0, 40.0]),
+            (Position::Bottom, [130.0, 60.0]),
+            (Position::TopLeft, [100.0, 40.0]),
+            (Position::TopRight, [160.0, 40.0]),
+            (Position::BottomLeft, [100.0, 60.0]),
+            (Position::BottomRight, [160.0, 60.0]),
+        ];
+        assert_eq!(expect.len(), Position::ALL.len());
+        for (position, point) in expect {
+            assert_eq!(pivot(position, rect), point, "{position:?}");
+            // That point stays where it is, however big the box is made.
+            for factor in [0.3, 0.5, 1.0, 1.5] {
+                let moved = scale_rect(rect, point, factor);
+                assert!(near_rect(
+                    moved,
+                    [
+                        point[0] + (100.0 - point[0]) * factor,
+                        point[1] + (40.0 - point[1]) * factor,
+                        60.0 * factor,
+                        20.0 * factor
+                    ]
+                ));
+                let again = pivot(position, moved);
+                assert!(
+                    near(again[0], point[0]) && near(again[1], point[1]),
+                    "{position:?} {factor}"
+                );
+            }
+        }
+        // A point goes the way the factor says, from the pivot.
+        assert_eq!(scale_point([10.0, 20.0], [0.0, 0.0], 2.0), [20.0, 40.0]);
+        assert_eq!(scale_point([10.0, 20.0], [10.0, 20.0], 0.5), [10.0, 20.0]);
+        assert_eq!(scale_point([10.0, 20.0], [20.0, 20.0], 0.5), [15.0, 20.0]);
+        // The scoreboard, anchored to the right: half its size, it stays on the right edge, and
+        // in the middle of its height.
+        let board = [330.0, 80.0, 96.0, 60.0];
+        let half = Look {
+            scale: 50,
+            hidden: false,
+        };
+        assert_eq!(
+            looked_rect(SCOREBOARD, half, board),
+            [378.0, 95.0, 48.0, 30.0]
+        );
+        // Every overlay keeps the point it is anchored by, at any size.
+        for id in SIZEABLE {
+            let rect = [200.0, 100.0, 80.0, 40.0];
+            let was = pivot(anchor(id), rect);
+            for scale in (SCALE_MIN..=SCALE_MAX).step_by(SCALE_STEP as usize) {
+                let look = Look {
+                    scale,
+                    hidden: false,
+                };
+                let now = pivot(anchor(id), looked_rect(id, look, rect));
+                assert!(near(now[0], was[0]) && near(now[1], was[1]), "{id} {scale}");
+            }
+        }
+        // At full size, and for a layer that is not an overlay, the box is as it is.
+        let full = Look::default();
+        let big = Look {
+            scale: 150,
+            hidden: true,
+        };
+        assert_eq!(looked_rect(SCOREBOARD, full, board), board);
+        assert_eq!(looked_rect(HOTBAR, big, board), board);
+        assert_eq!(looked_rect(UNKNOWN, big, board), board);
+        // Hiding does not change a box, only its size does.
+        let hidden = Look {
+            scale: 100,
+            hidden: true,
+        };
+        assert_eq!(looked_rect(SCOREBOARD, hidden, board), board);
+    }
+
+    /// Where an overlay that is not there stands in the editor is its stand-in, sized as it would be.
+    #[test]
+    fn a_stand_in_is_sized_about_the_same_point_and_stays_on_the_screen() {
+        for (w, h) in [
+            (320.0, 240.0),
+            (427.0, 240.0),
+            (393.0, 852.0),
+            (639.0, 294.0),
+        ] {
+            for id in SIZEABLE {
+                let stand = stand_in(id, w, h).expect(id);
+                for scale in [30, 50, 80, 100] {
+                    let look = Look {
+                        scale,
+                        hidden: false,
+                    };
+                    let [x, y, bw, bh] = looked_rect(id, look, stand);
+                    assert!(
+                        x >= -0.5 && y >= -0.5 && x + bw <= w + 0.5 && y + bh <= h + 0.5,
+                        "{id} {scale}% on {w}x{h}"
+                    );
+                    assert!(
+                        near(bw, stand[2] * look.factor()) && near(bh, stand[3] * look.factor())
+                    );
+                }
+            }
+        }
+        // The scoreboard is anchored to the right: its stand-in keeps its right edge.
+        let [x, _, w, _] = stand_in(SCOREBOARD, 427.0, 240.0).unwrap();
+        let [sx, _, sw, _] = looked_rect(
+            SCOREBOARD,
+            Look {
+                scale: 50,
+                hidden: false,
+            },
+            stand_in(SCOREBOARD, 427.0, 240.0).unwrap(),
+        );
+        assert!(near(sx + sw, x + w));
+    }
+
+    #[test]
+    fn an_items_scissor_is_sized_about_the_pivot_in_pixels_and_cuts_no_pixel_of_it() {
+        // About its own corner: the corner stays.
+        assert_eq!(
+            scale_scissor([100, 200, 30, 40], [100.0, 200.0], 0.5),
+            [100, 200, 15, 20]
+        );
+        // About a point beside it.
+        assert_eq!(
+            scale_scissor([100, 60, 40, 20], [160.0, 100.0], 0.5),
+            [130, 80, 20, 10]
+        );
+        assert_eq!(
+            scale_scissor([40, 40, 20, 20], [50.0, 50.0], 2.0),
+            [30, 30, 40, 40]
+        );
+        // The edges go outwards: 3 to 8 is 4.5 to 12 at one and a half times.
+        assert_eq!(scale_scissor([3, 3, 5, 5], [0.0, 0.0], 1.5), [4, 4, 8, 8]);
+        // Nothing is left of the screen's corner, and what is left of it is cut off, not wrapped.
+        assert_eq!(
+            scale_scissor([10, 10, 20, 20], [50.0, 50.0], 2.0),
+            [0, 0, 10, 10]
+        );
+        assert_eq!(
+            scale_scissor([0, 0, 10, 10], [50.0, 50.0], 2.0),
+            [0, 0, 0, 0]
+        );
+        // A scissor that shows nothing goes on showing nothing, however it is sized.
+        assert_eq!(
+            scale_scissor([5, 5, 0, 0], [0.0, 0.0], 1.5)[2..],
+            [0, 0][..]
+        );
+    }
+
+    /// A run drawn at another size: every vertex and every item's scissor, about the pivot, and
+    /// nothing else.
+    #[test]
+    fn drawing_a_run_at_another_size_moves_its_vertices_and_the_items_scissors_and_nothing_else() {
+        let white = 0xFFFF_FFFF;
+        let mut vertices = vec![
+            vertex(10.0, 10.0, white),
+            vertex(20.0, 20.0, white),
+            vertex(100.0, 40.0, white),
+            vertex(120.0, 60.0, white),
+            vertex(140.0, 80.0, 0x80FF_0000),
+        ];
+        let mut blends = vec![
+            (0..2, DrawBlend::Depth([40, 40, 8, 8])),
+            (2..3, DrawBlend::Depth([400, 160, 40, 40])),
+            (3..4, DrawBlend::DepthGlint([400, 160, 40, 40])),
+            (4..5, DrawBlend::Additive),
+        ];
+        // The layer's own run starts at the third vertex and the second blend.
+        resize_run(
+            &mut vertices[2..],
+            &mut blends[1..],
+            4.0,
+            [100.0, 40.0],
+            0.5,
+        );
+        let pos = |vertices: &[HudVertex], i: usize| vertices[i].pos;
+        assert_eq!(pos(&vertices, 0), [10.0, 10.0], "before the layer");
+        assert_eq!(pos(&vertices, 1), [20.0, 20.0]);
+        assert_eq!(pos(&vertices, 2), [100.0, 40.0], "the pivot stays");
+        assert_eq!(pos(&vertices, 3), [110.0, 50.0]);
+        assert_eq!(pos(&vertices, 4), [120.0, 60.0]);
+        assert_eq!(
+            vertices[4].color, 0x80FF_0000,
+            "nothing but the place changes"
+        );
+        assert_eq!(blends[0].1, DrawBlend::Depth([40, 40, 8, 8]));
+        // The pivot is at 400, 160 in pixels, at four to a GUI pixel.
+        assert_eq!(blends[1].1, DrawBlend::Depth([400, 160, 20, 20]));
+        assert_eq!(blends[2].1, DrawBlend::DepthGlint([400, 160, 20, 20]));
+        assert_eq!(blends[3].1, DrawBlend::Additive);
+        assert_eq!(blends[1].0, 2..3, "the runs are where they were");
+        // Bigger, about the same point.
+        resize_run(
+            &mut vertices[2..],
+            &mut blends[1..],
+            4.0,
+            [100.0, 40.0],
+            3.0,
+        );
+        assert_eq!(pos(&vertices, 3), [130.0, 70.0]);
+        assert_eq!(blends[1].1, DrawBlend::Depth([400, 160, 60, 60]));
+        // Full size: nothing is touched.
+        let before: Vec<[f32; 2]> = vertices.iter().map(|v| v.pos).collect();
+        resize_run(&mut vertices, &mut blends, 4.0, [3.3, 4.4], 1.0);
+        assert_eq!(before, vertices.iter().map(|v| v.pos).collect::<Vec<_>>());
+        assert_eq!(blends[1].1, DrawBlend::Depth([400, 160, 60, 60]));
+        // Nothing to resize.
+        resize_run(&mut [], &mut [], 4.0, [0.0, 0.0], 0.5);
+    }
+
+    /// Taking a layer's draw away leaves the vertices and the runs of them in step.
+    #[test]
+    fn taking_what_a_layer_drew_away_keeps_the_vertices_and_their_runs_in_step() {
+        let white = 0xFFFF_FFFF;
+        let make = |n: usize| {
+            (0..n)
+                .map(|i| vertex(i as f32, 0.0, white))
+                .collect::<Vec<_>>()
+        };
+        let in_step = |vertices: &[HudVertex], blends: &[(std::ops::Range<u32>, DrawBlend)]| {
+            let end = vertices.len() as u32;
+            blends
+                .iter()
+                .all(|(range, _)| range.start < range.end && range.end <= end)
+                && blends.windows(2).all(|w| w[0].0.end <= w[1].0.start)
+        };
+        // A layer with runs of its own: they go, and the ones before stay.
+        let mut vertices = make(6);
+        let mut blends = vec![
+            (0..2, DrawBlend::Additive),
+            (2..4, DrawBlend::Depth([4, 4, 8, 8])),
+            (4..6, DrawBlend::Additive),
+        ];
+        discard_run(&mut vertices, &mut blends, 2, 1);
+        assert_eq!(vertices.len(), 2);
+        assert_eq!(blends, [(0..2, DrawBlend::Additive)]);
+        assert!(in_step(&vertices, &blends));
+        // A run the layer's first vertices were joined to is cut where the layer began.
+        let mut vertices = make(5);
+        let mut blends = vec![(0..5, DrawBlend::Additive)];
+        discard_run(&mut vertices, &mut blends, 3, 1);
+        assert_eq!(vertices.len(), 3);
+        assert_eq!(blends, [(0..3, DrawBlend::Additive)]);
+        assert!(in_step(&vertices, &blends));
+        // A layer that began a run of its own at its first vertex leaves none of it.
+        let mut vertices = make(4);
+        let mut blends = vec![(0..2, DrawBlend::Additive), (2..4, DrawBlend::Invert)];
+        discard_run(&mut vertices, &mut blends, 2, 1);
+        assert_eq!(blends, [(0..2, DrawBlend::Additive)]);
+        // A layer that drew nothing leaves it all.
+        let mut vertices = make(3);
+        let mut blends = vec![(0..3, DrawBlend::Additive)];
+        discard_run(&mut vertices, &mut blends, 3, 1);
+        assert_eq!(vertices.len(), 3);
+        assert_eq!(blends, [(0..3, DrawBlend::Additive)]);
+        // A layer with the first vertex of the frame, and the first run.
+        let mut vertices = make(3);
+        let mut blends = vec![(0..3, DrawBlend::Additive)];
+        discard_run(&mut vertices, &mut blends, 0, 0);
+        assert!(vertices.is_empty() && blends.is_empty());
+        // A mark past the end (what was drawn is already gone) changes nothing and does not panic.
+        let mut vertices = make(2);
+        let mut blends = vec![(0..2, DrawBlend::Additive)];
+        discard_run(&mut vertices, &mut blends, 9, 9);
+        assert_eq!(vertices.len(), 2);
+        assert_eq!(blends, [(0..2, DrawBlend::Additive)]);
+    }
+
+    #[test]
+    fn a_hidden_overlay_in_the_editor_keeps_its_colour_and_a_part_of_its_opacity() {
+        // Opaque, at 35 percent: 255 * 35 / 100, rounded.
+        assert_eq!(dimmed(0xFF11_2233, HIDDEN_ALPHA), 0x5911_2233);
+        assert_eq!(dimmed(0xFF11_2233, 100), 0xFF11_2233);
+        assert_eq!(dimmed(0xFF11_2233, 500), 0xFF11_2233);
+        assert_eq!(dimmed(0xFF11_2233, 0), 0x0011_2233);
+        assert_eq!(dimmed(0x0011_2233, HIDDEN_ALPHA), 0x0011_2233);
+        // Half of an alpha of 128 is 64.
+        assert_eq!(dimmed(0x80AA_BBCC, 50), 0x40AA_BBCC);
+        let mut vertices = vec![vertex(1.0, 2.0, 0xFF00_00FF), vertex(3.0, 4.0, 0x8000_FF00)];
+        dim_run(&mut vertices, 50);
+        assert_eq!(vertices[0].color, 0x8000_00FF);
+        assert_eq!(vertices[1].color, 0x4000_FF00);
+        assert_eq!(vertices[0].pos, [1.0, 2.0], "only the colour");
+        assert_eq!(vertices[1].pos, [3.0, 4.0]);
     }
 }

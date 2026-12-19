@@ -1,7 +1,9 @@
 //! `horizon-ios-prepare`, CI's half of Starling's game files on iOS (lib.rs):
 //!
-//!     horizon-ios-prepare pack --resources DIR --minecraft DIR --version V --out ZIP
-//!         horizon-prepare's folder split over the official files: the zip the app carries
+//!     horizon-ios-prepare pack --resources DIR --minecraft DIR --version V --out ZIP [--digest HEX]
+//!         horizon-prepare's folder split over the official files: the zip the app carries; the
+//!         tables are named by `--digest` (tools/prepare_output.py's, what they hold), else by the
+//!         recipe's own bytes
 //!     horizon-ios-prepare check --engine ZIP --minecraft DIR --reference DIR [--work DIR]
 //!         assemble from the zip and the official files as the phone does, and fail unless the
 //!         result is the reference file for file, and the zip holds no Mojang file
@@ -31,7 +33,8 @@ fn main() -> ExitCode {
                 return Err("pack needs --resources, --minecraft and --out".to_owned());
             };
             let version = options.get("--version").ok_or("pack needs --version")?;
-            let packed = horizon_ios_prepare::pack(&resources, &minecraft, version, &out)?;
+            let digest = options.get("--digest").map(String::as_str);
+            let packed = horizon_ios_prepare::pack(&resources, &minecraft, version, &out, digest)?;
             println!(
                 "{}: {} generated files kept, {} from the client jar and {} asset objects left \
                  to the player's own download",

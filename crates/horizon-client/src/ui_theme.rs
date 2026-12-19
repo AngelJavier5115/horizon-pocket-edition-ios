@@ -713,10 +713,35 @@ impl<'a> Ui<'a> {
 const BOOT_TEXT: u32 = color::hex(0xFFFFFF, 255);
 const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
 
+/// What the boot screen shows on its black.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BootScreen {
+    /// The wordmark with its tagline, and the console's last lines (the computer's and Android's).
+    Console,
+    /// The app's name alone (the iPhone's): the log stays in `logs/latest.log`.
+    Plain,
+}
+
+impl BootScreen {
+    /// The one this platform shows.
+    pub const fn here() -> Self {
+        if cfg!(target_os = "ios") {
+            Self::Plain
+        } else {
+            Self::Console
+        }
+    }
+}
+
 /// The boot screen while the menu is not ready yet: the wordmark centred on
-/// pure black and the console's last lines at the bottom right, as the
-/// terminal prints them.
+/// pure black and, where the platform shows it (`BootScreen::here`), the
+/// console's last lines at the bottom right, as the terminal prints them.
 pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
+    draw_boot_as(BootScreen::here(), atlas, batch, logs);
+}
+
+/// [`draw_boot`] for a given screen.
+pub fn draw_boot_as(screen: BootScreen, atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
     // Pure black under everything: the frame's panorama (the title artwork
     // once the bundle is in) must not leak through.
     batch.fill(
@@ -727,16 +752,22 @@ pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
         batch.height,
         color::hex(0x000000, 255),
     );
-    wordmark(atlas, batch);
-    draw_boot_log(atlas, batch, logs);
+    wordmark(atlas, batch, screen == BootScreen::Console);
+    if screen == BootScreen::Console {
+        draw_boot_log(atlas, batch, logs);
+    }
 }
 
-/// The wordmark with its tagline, centred.
-fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
+/// The wordmark, centred, with its tagline under it when `with_tagline` says so.
+fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch, with_tagline: bool) {
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let size = (ui.w / 16.0).clamp(display(), 96.0);
     let small = (size * 0.25).clamp(micro(), 18.0);
-    let block = size * 1.45 + small * 0.6 + small * 1.5;
+    let block = if with_tagline {
+        size * 1.45 + small * 0.6 + small * 1.5
+    } else {
+        size * 1.45
+    };
     let top = (ui.h - block) / 2.0;
     // Starling's name on its own app (Android), this port's on iOS, Horizon's everywhere else.
     let (name, tagline) = if cfg!(target_os = "android") {
@@ -750,14 +781,16 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
         ("Horizon", "Rust based minecraft client")
     };
     ui.text_centered(Face::Semibold, size, ui.w / 2.0, top, BOOT_TEXT, name);
-    ui.text_centered(
-        Face::Mono,
-        small,
-        ui.w / 2.0,
-        top + size * 1.45 + small * 0.6,
-        BOOT_LOG,
-        tagline,
-    );
+    if with_tagline {
+        ui.text_centered(
+            Face::Mono,
+            small,
+            ui.w / 2.0,
+            top + size * 1.45 + small * 0.6,
+            BOOT_LOG,
+            tagline,
+        );
+    }
     ui.finish();
 }
 
@@ -961,7 +994,7 @@ mod tests {
         );
 
         let mut batch = HudBatch::scratch([1280, 720]);
-        wordmark(&atlas, &mut batch);
+        wordmark(&atlas, &mut batch, true);
         let (min, max) = batch
             .vertices
             .iter()
@@ -1015,6 +1048,53 @@ mod tests {
         let mut batch = HudBatch::scratch([1280, 720]);
         draw_boot_log(&atlas, &mut batch, &[]);
         assert!(batch.vertices.is_empty() && batch.patches.is_empty());
+        reset_atlas();
+    }
+
+    #[test]
+    fn the_plain_boot_screen_is_the_name_on_black_without_tagline_or_log() {
+        reset_atlas();
+        // Only the iPhone shows the plain one: the log stays in logs/latest.log there.
+        assert_eq!(
+            BootScreen::here() == BootScreen::Plain,
+            cfg!(target_os = "ios")
+        );
+        let atlas = HudAtlas::boot();
+        let long = "[12:34:56] [Render thread/INFO]: Horizon: resources loaded in 1.0s".to_owned();
+        let logs = std::slice::from_ref(&long);
+        let vertices = |screen: BootScreen, logs: &[String]| {
+            let mut batch = HudBatch::scratch([1280, 720]);
+            draw_boot_as(screen, &atlas, &mut batch, logs);
+            batch.vertices.len()
+        };
+        let plain = vertices(BootScreen::Plain, &[]);
+        assert!(plain > 6, "the backdrop and the name are drawn");
+        assert_eq!(
+            vertices(BootScreen::Plain, logs),
+            plain,
+            "no console line is drawn"
+        );
+        let console = vertices(BootScreen::Console, &[]);
+        assert!(console > plain, "the tagline is the console screen's");
+        assert!(
+            vertices(BootScreen::Console, logs) > console,
+            "the console screen draws its lines"
+        );
+
+        // The first quad is the pure black backdrop, and the name stays centred without its tagline.
+        let mut batch = HudBatch::scratch([1280, 720]);
+        draw_boot_as(BootScreen::Plain, &atlas, &mut batch, logs);
+        assert!(batch.vertices[..6].iter().all(|v| v.color == 0xFF00_0000));
+        let mut batch = HudBatch::scratch([1280, 720]);
+        wordmark(&atlas, &mut batch, false);
+        let (min, max) = batch
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        assert!(min < max, "the name is drawn");
+        // Glyph quads leave a little room at their sides: centred to within 2% of the width.
+        assert!(((min + max) / 2.0 - batch.width / 2.0).abs() < batch.width * 0.02);
         reset_atlas();
     }
 

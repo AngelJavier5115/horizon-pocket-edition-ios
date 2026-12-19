@@ -10,7 +10,10 @@ here, once, and the app carries what it made, without Mojang's own files:
 2. horizon-prepare over them, as the phone runs it (--prepare --complete), on a case-sensitive
    volume as a phone's file system is;
 3. horizon-ios-prepare pack: the tables it generated into engine-data.zip, with the recipe that
-   lays Mojang's files out again from the player's own download;
+   lays Mojang's files out again from the player's own download. The tables are named by what they
+   hold (tools/prepare_output.py's digest, which counts what a file means, not its bytes: the
+   preparer does not write the same bytes twice), so an app update that changes no table keeps the
+   files the phone laid out and the first start after it prepares nothing;
 4. horizon-ios-prepare check: that layout, done here as the phone does it, is horizon-prepare's
    folder file for file, and the zip holds none of Mojang's files;
 5. the other files the app carries, zipped as packaging/android/build_apk.py zips them for the APK
@@ -32,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'packaging' / 'android'))
 import lab  # noqa: E402
+import prepare_output  # noqa: E402
 
 OBJECTS = 'https://resources.download.minecraft.net'
 
@@ -142,8 +146,10 @@ def main():
           '--output', resources, env=environment)
 
     engine = out / 'engine-data.zip'
+    digest, counted = prepare_output.digest(resources)
+    print(f'The tables hold {counted} files, digest {digest}', flush=True)
     cargo('run', '--release', '-p', 'horizon-ios-prepare', '--', 'pack', '--resources', resources,
-          '--minecraft', minecraft, '--version', version, '--out', engine)
+          '--minecraft', minecraft, '--version', version, '--out', engine, '--digest', digest)
     cargo('run', '--release', '-p', 'horizon-ios-prepare', '--', 'check', '--engine', engine,
           '--minecraft', minecraft, '--reference', resources, '--version', version, '--work', assembled)
 

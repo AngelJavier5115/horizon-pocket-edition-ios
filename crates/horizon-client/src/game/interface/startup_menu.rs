@@ -693,6 +693,7 @@ impl Loading {
                 match self.receiver.try_recv() {
                     Ok(LoaderMsg::Ui(gui, root)) => self.set_ui(gui, root),
                     Ok(LoaderMsg::Done(result)) => {
+                        horizon_client::startup_clock::milestone("the resources are loaded");
                         self.loaded = Some(result);
                         self.delivered = true;
                         break;
@@ -776,10 +777,14 @@ impl Loading {
         );
     }
 
+    /// The size the menu is drawn at: the renderer's, else the boot renderer's (what the title is
+    /// drawn on while the world's renderer is not made yet), else the default window's.
     fn menu_size(&self) -> [u32; 2] {
         self.renderer
             .as_ref()
-            .map_or([1280, 720], |r| [r.config.width, r.config.height])
+            .map(|r| [r.config.width, r.config.height])
+            .or_else(|| self.boot_renderer.as_ref().map(|b| b.size()))
+            .unwrap_or([1280, 720])
     }
 
     fn save_menu_address(&mut self) {
@@ -1534,14 +1539,13 @@ impl Loading {
                 self.update_menu_cursor();
                 if self.menu.options_open && self.menu.dragging {
                     self.menu_options_click(true, false);
-                } else if let Some(title) = &mut self.menu.title {
-                    let size = self
-                        .renderer
-                        .as_ref()
-                        .map_or([1280, 720], |r| [r.config.width, r.config.height]);
-                    let b = HudBatch::new(size, self.settings.gui_scale_inputs());
-                    title.drag(self.menu.cursor, (b.width, b.height));
-                    title.drag_field(&self.gui.as_ref().unwrap().atlas, self.menu.cursor.0);
+                } else {
+                    // The size the title is drawn at (the boot renderer's, while it is).
+                    let b = HudBatch::new(self.menu_size(), self.settings.gui_scale_inputs());
+                    if let Some(title) = &mut self.menu.title {
+                        title.drag(self.menu.cursor, (b.width, b.height));
+                        title.drag_field(&self.gui.as_ref().unwrap().atlas, self.menu.cursor.0);
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.menu.options_open => {
@@ -1942,6 +1946,7 @@ mod tests {
             shown: false,
             ui_at: None,
             title_drawn: false,
+            early: Default::default(),
             menu: StartupMenu::default(),
             error: None,
             failure: None,
@@ -2217,6 +2222,73 @@ mod tests {
         loading.title_drawn = false;
         loading.ui_at = Instant::now().checked_sub(Duration::from_secs(2));
         assert!(loading.ready_for_handoff());
+    }
+
+    #[test]
+    fn the_title_is_drawn_early_once_its_files_are_in_with_its_marker_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(early_title::MARKER);
+        let (_send, receiver) = std::sync::mpsc::channel();
+        let mut loading = loading(receiver);
+        // A platform that keeps its console draws no early title, whatever it has loaded.
+        loading.gui = Some(gui(dir.path()));
+        assert!(!loading.early_title());
+        loading.guard_early_title();
+        assert!(!marker.exists());
+        loading.gui = None;
+
+        loading.early = early_title::EarlyTitle::start(marker.clone(), true);
+        assert!(
+            !loading.early_title(),
+            "the boot screen shows until the menu files are in"
+        );
+        loading.guard_early_title();
+        assert!(!marker.exists(), "no title, no marker");
+        loading.gui = Some(gui(dir.path()));
+        assert!(loading.early_title());
+        // The marker is down before the title's first frame, and stays while frames follow.
+        loading.guard_early_title();
+        assert!(marker.exists());
+        loading.guard_early_title();
+        assert!(marker.exists());
+        // A failure's screen, or a window in the background, is not the title: the marker goes,
+        // and the title brings it back.
+        loading.failure = Some("a failure".into());
+        loading.guard_early_title();
+        assert!(!marker.exists());
+        loading.failure = None;
+        loading.guard_early_title();
+        assert!(marker.exists());
+        loading.suspended = true;
+        loading.guard_early_title();
+        assert!(!marker.exists());
+        loading.suspended = false;
+        loading.guard_early_title();
+        assert!(marker.exists());
+        // The handoff took the game up: the marker goes and the title is not drawn early again.
+        loading.early.handed_over();
+        assert!(!marker.exists());
+        assert!(!loading.early_title());
+    }
+
+    #[test]
+    fn a_start_after_one_that_ended_in_the_early_title_keeps_its_console_until_the_game_is_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(early_title::MARKER);
+        std::fs::write(&marker, "left behind").unwrap();
+        let (_send, receiver) = std::sync::mpsc::channel();
+        let mut loading = loading(receiver);
+        loading.early = early_title::EarlyTitle::start(marker.clone(), true);
+        loading.gui = Some(gui(dir.path()));
+        assert!(
+            !loading.early_title(),
+            "the last start's marker is still there"
+        );
+        loading.guard_early_title();
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "left behind");
+        loading.early.handed_over();
+        assert!(!marker.exists(), "the game is up: the next start is free");
+        assert!(early_title::EarlyTitle::start(marker, true).allowed());
     }
 
     #[test]

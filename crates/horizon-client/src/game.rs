@@ -5078,8 +5078,10 @@ impl Game<'_> {
         // The ToastManager draws over every screen: a server's packs
         // download while the connection screen shows.
         if self.remote_overlay(&mut batch) {
-            self.draw_pack_toasts(&mut batch, false);
-            self.draw_music_toast(&mut batch, false);
+            self.raised_layer(horizon_client::raised::TOASTS, &mut batch, |g, batch| {
+                g.draw_pack_toasts(batch, false);
+                g.draw_music_toast(batch, false);
+            });
             menus.finish(&mut batch);
             return batch;
         }
@@ -11638,11 +11640,8 @@ pub(crate) fn run_with(
     // came without them (prepared on a computer, or no network then): drawn from the next start,
     // or this one's if they come before its GUI atlas.
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    if options.execution_role.is_client()
-        && vanilla_root.join("horizon-resources.json").is_file()
-        && let Err(e) = horizon_client::android_control_assets::fetch(&vanilla_root, |_, _| {})
-    {
-        log::warn!("Original Android control textures: {e}");
+    if options.execution_role.is_client() && vanilla_root.join("horizon-resources.json").is_file() {
+        horizon_client::android_control_assets::fetch_at_start(&vanilla_root);
     }
     if options.execution_role.is_client() && !horizon_client::bedrock_touch::present(&vanilla_root)
     {
