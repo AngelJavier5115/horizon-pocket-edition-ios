@@ -888,7 +888,7 @@ mod tests {
         // Covering 10..50 of a 100 long axis: 10 back, 50 forward.
         assert_eq!(travel(10.0, 50.0, 100.0), (-10, 50));
         // Partly off the left: it may stay, or go forward, never further off.
-        assert_eq!(travel(-5.0, 40.0, 100.0), (-5, 60));
+        assert_eq!(travel(-5.0, 40.0, 100.0), (0, 60));
         // Off the right: it may stay where it is.
         assert_eq!(travel(80.0, 120.0, 100.0), (-80, 0));
     }
