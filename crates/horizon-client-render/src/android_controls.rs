@@ -336,6 +336,9 @@ pub struct TouchControls {
     pub swimming: bool,
     pub mounted: bool,
     pub sneaking: bool,
+    /// Horizon PE: the player is sprinting, by the button's press or on their own (auto sprint):
+    /// the Sprint button shows it, as the Sneak button shows a toggled crouch.
+    pub sprinting: bool,
     pub toggle_crouch: bool,
     /// Horizon PE: the controller's own "toggle sneak" is on: a press of the sneak button flips
     /// sneaking by itself, as `toggle_crouch` does.
@@ -410,6 +413,7 @@ impl Default for TouchControls {
             swimming: false,
             mounted: false,
             sneaking: false,
+            sprinting: false,
             toggle_crouch: false,
             pad_toggle_sneak: false,
             hotbar_fit: pocket::HotbarFit::default(),
@@ -1071,8 +1075,10 @@ impl TouchControls {
             }
         }
         for index in 0..self.settings.custom_buttons.len() {
-            if self.custom_visible_for_state(index, false) {
-                obstacles.push(self.custom_placement(index).rect(aspect));
+            // An invisible button (0% opacity) is no obstacle: the hotbar does not give way to it.
+            let p = self.custom_placement(index);
+            if self.custom_visible_for_state(index, false) && p.opacity > 0.0 {
+                obstacles.push(p.rect(aspect));
             }
         }
     }
@@ -1095,6 +1101,10 @@ impl TouchControls {
             Control::Inventory => Button::North,
             _ => return None,
         })
+    }
+    /// Whether the Sprint button shows the player sprinting, by its own press or on its own.
+    fn sprint_lit(&self, control: Control) -> bool {
+        control == Control::Sprint && self.sprinting && !(self.inventory_mode || self.in_inventory)
     }
     pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas) {
         set_current_hud_opacity_scale(if self.editor.is_some() {
@@ -1183,6 +1193,7 @@ impl TouchControls {
                     } else {
                         self.sneaking
                     })
+                || self.sprint_lit(control)
                 || Self::button(control).is_some_and(|bt| {
                     state.held(bt)
                         || (bt == Button::LeftTrigger && state.triggers[0] > 0.0)
@@ -4907,5 +4918,16 @@ mod tests {
             moved.layouts[2][Control::Zoom as usize].center,
             [0.0225, 0.135]
         );
+    }
+    #[test]
+    fn the_sprint_button_lights_while_the_player_sprints() {
+        let mut t = TouchControls::default();
+        assert!(!t.sprint_lit(Control::Sprint));
+        t.sprinting = true;
+        assert!(t.sprint_lit(Control::Sprint));
+        assert!(!t.sprint_lit(Control::Sneak));
+        // Over an inventory the buttons are its Shift, not the player's.
+        t.in_inventory = true;
+        assert!(!t.sprint_lit(Control::Sprint));
     }
 }

@@ -99,7 +99,10 @@ impl Game<'_> {
     /// says nothing about which side is down, so one being up means both
     /// Shifts, or both Controls, are.
     pub(super) fn heal_hold_latches(&mut self) {
-        let (shift, control) = (self.modifiers.shift_key(), self.modifiers.control_key());
+        // The keyboard's word, and on a phone the touch controls' too: a Shift or Control a touch
+        // button holds sets no modifier of the keyboard's (winit sends none for it), and would be
+        // let go of within a frame.
+        let (shift, control) = (self.has_shift_down(), self.has_control_down());
         if !shift {
             for key in [KeyCode::ShiftLeft, KeyCode::ShiftRight] {
                 self.physical_keys.remove(&key);
@@ -426,7 +429,9 @@ impl Game<'_> {
             return Ok(());
         }
         // MouseHandler.onButton: `KeyMapping.set`, then `KeyMapping.click` for a press.
-        self.mouse_mapping_set_down(button, pressed);
+        // A finger's press is one press and its release, whatever the Toggle options say: it
+        // comes here from a touch button, and from the controls' pad state (`Route::Mouse`).
+        self.mouse_mapping_set_down(button, pressed, self.touch_shown());
         if pressed {
             self.mouse_mapping_click(button);
         }

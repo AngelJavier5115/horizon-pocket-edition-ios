@@ -36,6 +36,13 @@ const REACH: f32 = 11.0;
 /// Degrees the player turns for each GUI pixel a finger drags across it.
 const TURN: f32 = 2.5;
 
+/// Degrees to add to the player's yaw for a finger that moved `dx` window pixels to the right at
+/// GUI scale `scale`. Dragged right, the player turns to face right, as it does toward a mouse
+/// pointer to the right (`mob_preview`: yaw below 180 faces the screen's right).
+fn drag_turn(dx: f64, scale: f64) -> f32 {
+    -((dx / scale) as f32) * TURN
+}
+
 #[derive(Default)]
 pub(super) struct SlotTouch {
     /// The finger on a slot (or outside the window with a stack picked), not yet lifted or moved.
@@ -198,7 +205,7 @@ impl Game<'_> {
             && finger == t.id
         {
             let scale = f64::from(self.touch_gui_batch().scale);
-            self.touch.slots.spin += ((t.location.x - last) / scale) as f32 * TURN;
+            self.touch.slots.spin += drag_turn(t.location.x - last, scale);
             self.touch.slots.turning = match t.phase {
                 TouchPhase::Ended | TouchPhase::Cancelled => None,
                 _ => Some((finger, t.location.x)),
@@ -867,5 +874,26 @@ impl Game<'_> {
                     .map(move |part| (part, colour))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TURN, drag_turn};
+
+    /// The yaw the inventory preview gives the player for a pointer at `dx` GUI pixels right of
+    /// its middle (`mob_preview`: `180 + atan(-dx / 40) * 20`), as an offset from facing front.
+    fn pointer_yaw(dx: f32) -> f32 {
+        (-dx / 40.0).atan() * 20.0
+    }
+
+    #[test]
+    fn a_finger_dragged_right_turns_the_player_as_a_pointer_to_the_right_does() {
+        let by_finger = drag_turn(30.0, 3.0);
+        assert!(by_finger < 0.0 && pointer_yaw(30.0) < 0.0);
+        assert_eq!(by_finger, -10.0 * TURN);
+        // And left, the other way.
+        assert!(drag_turn(-30.0, 3.0) > 0.0 && pointer_yaw(-30.0) > 0.0);
+        assert_eq!(drag_turn(0.0, 3.0), 0.0);
     }
 }

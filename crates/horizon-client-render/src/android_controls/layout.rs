@@ -651,6 +651,9 @@ pub struct Settings {
 /// 3 (Horizon PE test builds only): Sneak's button was made a switch of its own, which fought
 /// the game's own toggle. 4: that is taken back.
 pub const DEFAULTS_REV: u32 = 4;
+/// How many custom buttons a layout keeps: its file reads no more (`Settings::sanitize`), and the
+/// editors' "Add" says so at this many.
+pub const MAX_CUSTOM_BUTTONS: usize = 32;
 fn default_profile_name() -> String {
     "default".into()
 }
@@ -1084,7 +1087,7 @@ impl Settings {
         } else {
             32.0
         };
-        self.custom_buttons.truncate(32);
+        self.custom_buttons.truncate(MAX_CUSTOM_BUTTONS);
         for button in &mut self.custom_buttons {
             if button.key.is_empty() {
                 button.key = "key.keyboard.unknown".into();

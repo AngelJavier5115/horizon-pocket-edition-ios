@@ -287,9 +287,8 @@ impl TouchControls {
             return false;
         }
         let p = self.custom_placement(index);
-        if p.opacity <= 0.0 {
-            return false;
-        }
+        // A button at 0% opacity is an invisible touch zone: it still takes touches and the
+        // editor still picks it. Only the drawing skips it (`draw_custom`, `draw_goy_hud`).
         if self.editor.is_some() {
             return true;
         }
@@ -325,31 +324,22 @@ impl TouchControls {
                     .fingers
                     .remove(&id)
                     .is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
-                if !self.custom_fingers.values().any(|k| *k == key)
-                    && !self.latched_custom.contains(&key)
-                {
-                    let mut extra_tokens = Vec::new();
-                    for btn in &self.settings.custom_buttons {
-                        if btn.key == key {
-                            for extra in [&btn.second_key, &btn.third_key] {
-                                if !extra.is_empty()
-                                    && CustomButton::valid_token(extra)
-                                    && extra != "key.keyboard.unknown"
-                                    && !self.latched_custom.contains(extra)
-                                    && !extra_tokens.contains(extra)
-                                {
-                                    extra_tokens.push(extra.clone());
-                                }
-                            }
-                        }
-                    }
-                    self.custom_events.push((key, false));
-                    for extra in extra_tokens {
-                        self.custom_events.push((extra, false));
-                    }
-                }
+                self.release_custom_key(key);
                 let _ = was_passthrough;
                 return true;
+            }
+            // Horizon PE: a finger that holds a button and moves onto another with Swipe on lets
+            // go of the first and presses the second, so a row of them plays as the finger
+            // slides along it. A pass-through hold keeps looking and keeps its button.
+            if !started
+                && let Some(index) = self.custom_at(point)
+                && let Some(target) = self.swipe_target(index)
+                && target.0 != key
+                && (self.in_menu || !self.custom_key_passes_through(&key))
+            {
+                self.custom_fingers.remove(&id);
+                self.release_custom_key(key);
+                self.swipe_press(id, target);
             }
             // If this custom button has Pass-through enabled in gameplay, let TouchControls::update
             // also compute camera look delta for this finger!
@@ -367,31 +357,9 @@ impl TouchControls {
         if !started
             && !ended
             && let Some(index) = self.custom_at(point)
+            && let Some(target) = self.swipe_target(index)
         {
-            let placement = self.custom_placement(index);
-            if placement.swipeable
-                && let Some(btn) = self.settings.custom_buttons.get(index)
-            {
-                let key = btn.key.clone();
-                let second_key = btn.second_key.clone();
-                let third_key = btn.third_key.clone();
-                if key != "key.keyboard.unknown"
-                    && !self.custom_fingers.values().any(|k| *k == key)
-                    && !self.latched_custom.contains(&key)
-                {
-                    self.custom_fingers.insert(id, key.clone());
-                    self.custom_events.push((key, true));
-                    for extra in [second_key, third_key] {
-                        if !extra.is_empty()
-                            && CustomButton::valid_token(&extra)
-                            && extra != "key.keyboard.unknown"
-                        {
-                            self.custom_events.push((extra, true));
-                        }
-                    }
-                    self.clicked = true;
-                }
-            }
+            self.swipe_press(id, target);
         }
         if started
             && let Some(index) = self.custom_at(point)
@@ -453,6 +421,72 @@ impl TouchControls {
             return true;
         }
         false
+    }
+    /// Lets go of the custom button holding `key`: its key and the extra keys of the buttons that
+    /// carry it, once no finger holds `key` and it is not latched on.
+    fn release_custom_key(&mut self, key: String) {
+        if self.custom_fingers.values().any(|k| *k == key) || self.latched_custom.contains(&key) {
+            return;
+        }
+        let mut extra_tokens = Vec::new();
+        for btn in &self.settings.custom_buttons {
+            if btn.key == key {
+                for extra in [&btn.second_key, &btn.third_key] {
+                    if !extra.is_empty()
+                        && CustomButton::valid_token(extra)
+                        && extra != "key.keyboard.unknown"
+                        && !self.latched_custom.contains(extra)
+                        && !extra_tokens.contains(extra)
+                    {
+                        extra_tokens.push(extra.clone());
+                    }
+                }
+            }
+        }
+        self.custom_events.push((key, false));
+        for extra in extra_tokens {
+            self.custom_events.push((extra, false));
+        }
+    }
+    /// What a moving finger presses by sliding onto custom button `index`: its key and extra
+    /// keys, when the button has Swipe on, a key, and no other finger or latch holds that key.
+    fn swipe_target(&self, index: usize) -> Option<(String, Vec<String>)> {
+        if !self.custom_placement(index).swipeable {
+            return None;
+        }
+        let btn = self.settings.custom_buttons.get(index)?;
+        if btn.key == "key.keyboard.unknown"
+            || self.custom_fingers.values().any(|k| *k == btn.key)
+            || self.latched_custom.contains(&btn.key)
+        {
+            return None;
+        }
+        let extras = [&btn.second_key, &btn.third_key]
+            .into_iter()
+            .filter(|extra| {
+                !extra.is_empty()
+                    && CustomButton::valid_token(extra)
+                    && *extra != "key.keyboard.unknown"
+            })
+            .cloned()
+            .collect();
+        Some((btn.key.clone(), extras))
+    }
+    /// Finger `id` presses what `swipe_target` named.
+    fn swipe_press(&mut self, id: u64, (key, extras): (String, Vec<String>)) {
+        self.custom_fingers.insert(id, key.clone());
+        self.custom_events.push((key, true));
+        self.custom_events
+            .extend(extras.into_iter().map(|extra| (extra, true)));
+        self.clicked = true;
+    }
+    /// Whether a button carrying `key` has Pass-through on: a finger on it looks as well.
+    fn custom_key_passes_through(&self, key: &str) -> bool {
+        self.settings
+            .custom_buttons
+            .iter()
+            .enumerate()
+            .any(|(i, btn)| btn.key == key && self.custom_placement(i).passthrough)
     }
     pub fn held_custom_tokens(&self) -> impl Iterator<Item = &str> {
         let extra_tokens = self
@@ -650,5 +684,168 @@ mod tests {
         assert!(up.contains(&("key.keyboard.x".into(), false)));
         assert!(up.contains(&("key.mouse.left".into(), false)));
         assert_eq!(t.settings.custom_buttons[0].layouts[0].size, stored);
+    }
+    fn press(key: &str) -> (String, bool) {
+        (key.into(), true)
+    }
+    fn release(key: &str) -> (String, bool) {
+        (key.into(), false)
+    }
+    /// Two buttons side by side, `z` (with `c` as its extra key) and `x`, both with Swipe on.
+    fn swipe_row() -> TouchControls {
+        let mut t = TouchControls::default();
+        t.viewport(1920, 1080);
+        for (i, key) in ["key.keyboard.z", "key.keyboard.x"].into_iter().enumerate() {
+            let mut btn = CustomButton::new(key.into(), i);
+            if i == 0 {
+                btn.set_event_slot(1, "key.keyboard.c".into());
+            }
+            for layout in &mut btn.layouts {
+                layout.swipeable = true;
+            }
+            t.settings.custom_buttons.push(btn);
+        }
+        t
+    }
+    #[test]
+    fn a_layout_keeps_no_more_buttons_than_the_limit() {
+        let mut settings = Settings::default();
+        for i in 0..layout::MAX_CUSTOM_BUTTONS + 8 {
+            settings
+                .custom_buttons
+                .push(CustomButton::new("key.keyboard.z".into(), i));
+        }
+        settings.sanitize();
+        assert_eq!(settings.custom_buttons.len(), layout::MAX_CUSTOM_BUTTONS);
+    }
+    #[test]
+    fn a_button_at_zero_opacity_still_takes_touches_and_is_picked() {
+        let mut t = TouchControls::default();
+        t.viewport(1920, 1080);
+        t.settings
+            .custom_buttons
+            .push(CustomButton::new("key.keyboard.z".into(), 0));
+        for layout in &mut t.settings.custom_buttons[0].layouts {
+            layout.opacity = 0.0;
+        }
+        assert!(t.custom_visible_for_state(0, false));
+        let p = t.custom_placement(0).center;
+        assert_eq!(t.custom_at(p), Some(0));
+        t.update(1, p, true, false);
+        assert_eq!(t.key_events(), [press("key.keyboard.z")]);
+        // The editor picks it as well.
+        t.update(1, p, false, true);
+        t.key_events();
+        t.open_editor();
+        assert!(t.custom_visible_for_state(0, false));
+    }
+    #[test]
+    fn an_invisible_button_is_no_obstacle_for_the_hotbar() {
+        let mut t = TouchControls::default();
+        t.viewport(1920, 1080);
+        let mut none = Vec::new();
+        t.hotbar_obstacles(&mut none);
+        t.settings
+            .custom_buttons
+            .push(CustomButton::new("key.keyboard.z".into(), 0));
+        let mut shown = Vec::new();
+        t.hotbar_obstacles(&mut shown);
+        assert_eq!(shown.len(), none.len() + 1);
+        for layout in &mut t.settings.custom_buttons[0].layouts {
+            layout.opacity = 0.0;
+        }
+        let mut hidden = Vec::new();
+        t.hotbar_obstacles(&mut hidden);
+        assert_eq!(hidden.len(), none.len());
+    }
+    #[test]
+    fn a_finger_holding_a_button_slides_onto_the_next_swipe_button() {
+        let mut t = swipe_row();
+        let (a, b) = (t.custom_placement(0).center, t.custom_placement(1).center);
+        t.update(1, a, true, false);
+        assert_eq!(
+            t.key_events(),
+            [press("key.keyboard.z"), press("key.keyboard.c")]
+        );
+        // Moving about the first changes nothing.
+        t.update(1, [a[0] + 0.001, a[1]], false, false);
+        assert!(t.key_events().is_empty());
+        // Onto the second: the first, extra key included, is let go and the second pressed.
+        t.update(1, b, false, false);
+        assert_eq!(
+            t.key_events(),
+            [
+                release("key.keyboard.z"),
+                release("key.keyboard.c"),
+                press("key.keyboard.x")
+            ]
+        );
+        assert!(
+            t.held_custom_tokens()
+                .all(|token| token == "key.keyboard.x")
+        );
+        // And back.
+        t.update(1, a, false, false);
+        assert_eq!(
+            t.key_events(),
+            [
+                release("key.keyboard.x"),
+                press("key.keyboard.z"),
+                press("key.keyboard.c")
+            ]
+        );
+        t.update(1, a, false, true);
+        assert_eq!(
+            t.key_events(),
+            [release("key.keyboard.z"), release("key.keyboard.c")]
+        );
+    }
+    #[test]
+    fn a_finger_does_not_slide_onto_a_button_without_swipe() {
+        let mut t = swipe_row();
+        for layout in &mut t.settings.custom_buttons[1].layouts {
+            layout.swipeable = false;
+        }
+        let (a, b) = (t.custom_placement(0).center, t.custom_placement(1).center);
+        t.update(1, a, true, false);
+        t.key_events();
+        t.update(1, b, false, false);
+        assert!(t.key_events().is_empty());
+        t.update(1, b, false, true);
+        assert_eq!(
+            t.key_events(),
+            [release("key.keyboard.z"), release("key.keyboard.c")]
+        );
+    }
+    #[test]
+    fn a_pass_through_hold_keeps_its_button_when_it_moves_onto_another() {
+        let mut t = swipe_row();
+        for layout in &mut t.settings.custom_buttons[0].layouts {
+            layout.passthrough = true;
+        }
+        let (a, b) = (t.custom_placement(0).center, t.custom_placement(1).center);
+        t.update(1, a, true, false);
+        t.key_events();
+        t.update(1, b, false, false);
+        assert!(t.key_events().is_empty());
+        assert!(
+            t.held_custom_tokens()
+                .any(|token| token == "key.keyboard.z")
+        );
+    }
+    #[test]
+    fn sliding_off_a_button_another_finger_holds_keeps_it_down() {
+        let mut t = swipe_row();
+        let (a, b) = (t.custom_placement(0).center, t.custom_placement(1).center);
+        t.update(1, a, true, false);
+        t.update(2, a, true, false);
+        t.key_events();
+        t.update(1, b, false, false);
+        assert_eq!(t.key_events(), [press("key.keyboard.x")]);
+        t.update(2, a, false, true);
+        assert_eq!(
+            t.key_events(),
+            [release("key.keyboard.z"), release("key.keyboard.c")]
+        );
     }
 }

@@ -37,16 +37,25 @@ fn toggle_slot(key: KeyCode) -> Option<usize> {
     }
 }
 
+/// Whether attack or use toggles on a press, given the player's option for it. A finger never
+/// toggles them: its tap on a touch button, or its hold on the view, is one press with its own
+/// release, and a latch would keep placing or attacking until the next tap. A mouse and a
+/// controller keep the option.
+fn toggles_for(option: bool, finger: bool) -> bool {
+    option && !finger
+}
+
 impl Game<'_> {
-    /// `KeyMapping.setDown` for the mapping on `button`: attack and use, toggled by their option;
-    /// nothing reads the pick mapping's held state.
-    pub(super) fn mouse_mapping_set_down(&mut self, button: MouseButton, down: bool) {
+    /// `KeyMapping.setDown` for the mapping on `button`: attack and use, toggled by their option
+    /// (not for a `finger`'s press: see `toggles_for`); nothing reads the pick mapping's held
+    /// state.
+    pub(super) fn mouse_mapping_set_down(&mut self, button: MouseButton, down: bool, finger: bool) {
         let (slot, option) = match button {
             MouseButton::Left => (2, self.settings.toggle_attack),
             MouseButton::Right => (3, self.settings.toggle_use),
             _ => return,
         };
-        self.toggles.0[slot].set_down(down, option);
+        self.toggles.0[slot].set_down(down, toggles_for(option, finger));
         self.left = self.toggles.is_down(2);
         self.right = self.toggles.is_down(3);
     }
@@ -131,7 +140,7 @@ impl Game<'_> {
             return Ok(());
         }
         match default {
-            Err(button) => self.mouse_mapping_set_down(button, down),
+            Err(button) => self.mouse_mapping_set_down(button, down, false),
             Ok(key) => match toggle_slot(key) {
                 Some(slot) => {
                     let option = [self.settings.toggle_crouch, self.settings.toggle_sprint][slot];
@@ -189,6 +198,15 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack and use toggle by the player's option, except for a finger.
+    #[test]
+    fn a_finger_never_toggles_attack_or_use() {
+        assert!(toggles_for(true, false));
+        assert!(!toggles_for(true, true));
+        assert!(!toggles_for(false, false));
+        assert!(!toggles_for(false, true));
+    }
 
     /// The names a mod presses, and the ones refused by name.
     #[test]

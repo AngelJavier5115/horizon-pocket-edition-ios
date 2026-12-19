@@ -336,26 +336,31 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
     ];
     // A phone reads its controllers through Android (game/pad/android.rs; iOS through
     // GameController, pad/ios.rs): the DualSense's own output, Steam's keyboard and a window out
-    // of focus are the computer's only.
+    // of focus are the computer's only, and iOS has no rumble to switch.
     if crate::PHONE {
         for (_, groups) in &mut pages {
             for (_, settings) in groups.iter_mut() {
-                settings.retain(|s| {
-                    !matches!(
-                        s.item,
-                        Item::Option(
-                            Opt::PadAdaptiveTriggers
-                                | Opt::PadLightbar
-                                | Opt::PadKeyboard
-                                | Opt::PadPlayInBackground
-                        )
-                    )
-                });
+                settings.retain(|s| !computers_only(s.item, cfg!(target_os = "ios")));
             }
             groups.retain(|(_, settings)| !settings.is_empty());
         }
     }
     pages
+}
+
+/// Whether a row is of no use on a phone: the computer's own output, keyboard and background play
+/// (and, where `ios`, the rumble, which iOS gives a game no motors for: `pad_vibrate` is idle there).
+fn computers_only(item: Item, ios: bool) -> bool {
+    match item {
+        Item::Option(
+            Opt::PadAdaptiveTriggers
+            | Opt::PadLightbar
+            | Opt::PadKeyboard
+            | Opt::PadPlayInBackground,
+        ) => true,
+        Item::Option(Opt::PadVibration) => ios,
+        _ => false,
+    }
 }
 
 /// The controller a player's game sees, from its own reader or the splitscreen router.
@@ -704,6 +709,18 @@ mod tests {
             }
             assert_eq!(seen, want, "{page:?}");
         }
+    }
+
+    /// A phone drops the computer's own rows; iOS, which has no rumble, drops that row too, and
+    /// Android keeps it.
+    #[test]
+    fn a_phone_drops_the_computers_rows_and_ios_the_rumble_as_well() {
+        for ios in [false, true] {
+            assert!(computers_only(Item::Option(Opt::PadLightbar), ios));
+            assert!(!computers_only(Item::Option(Opt::PadEnabled), ios));
+        }
+        assert!(!computers_only(Item::Option(Opt::PadVibration), false));
+        assert!(computers_only(Item::Option(Opt::PadVibration), true));
     }
 
     #[test]

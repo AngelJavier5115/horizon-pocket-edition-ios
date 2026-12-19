@@ -648,7 +648,8 @@ impl TouchControls {
             return true;
         }
         if e.palette && started && layout::contains([0.22, 0.84, 0.56, 0.07], p) {
-            if self.settings.custom_buttons.len() < 32 {
+            // At the limit the plate says so (`draw_custom_editor`) and a press does nothing more.
+            if self.settings.custom_buttons.len() < layout::MAX_CUSTOM_BUTTONS {
                 let index = self.settings.custom_buttons.len();
                 self.settings
                     .custom_buttons
@@ -880,7 +881,12 @@ impl TouchControls {
     fn draw_custom_editor(&self, b: &mut HudBatch, a: &HudAtlas, e: &Editor) {
         let (w, h) = (b.width, b.height);
         if e.palette {
-            plate(b, a, [0.22, 0.84, 0.56, 0.07], "Create button...", false);
+            let label = if self.settings.custom_buttons.len() < layout::MAX_CUSTOM_BUTTONS {
+                "Create button..."
+            } else {
+                "Button limit reached"
+            };
+            plate(b, a, [0.22, 0.84, 0.56, 0.07], label, false);
         }
         if let Some(i) = e.selected_custom
             && let Some(btn) = self.settings.custom_buttons.get(i)
