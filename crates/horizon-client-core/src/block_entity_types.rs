@@ -222,6 +222,18 @@ pub fn install(types: BlockEntityTypes) -> Result<(), &'static str> {
     freeze(&TYPES, types)
 }
 
+/// Installs the table like [`install`], but a different one already installed is kept: a resource
+/// reload builds the table again from the mods in force then, and the reload goes on with the
+/// one the game started with. Whether the installed table is `types`: false means the mods'
+/// block entity types changed and need a restart.
+pub fn install_or_keep(types: BlockEntityTypes) -> bool {
+    keep_or_freeze(&TYPES, types)
+}
+
+fn keep_or_freeze(slot: &OnceLock<BlockEntityTypes>, types: BlockEntityTypes) -> bool {
+    freeze(slot, types).is_ok()
+}
+
 fn freeze(slot: &OnceLock<BlockEntityTypes>, types: BlockEntityTypes) -> Result<(), &'static str> {
     match slot.set(types) {
         Ok(()) => Ok(()),
@@ -272,6 +284,31 @@ mod tests {
         let slot = OnceLock::new();
         freeze(&slot, types).unwrap();
         assert!(freeze(&slot, BlockEntityTypes::new(BTreeMap::new(), Vec::new())).is_err());
+    }
+
+    #[test]
+    fn a_reload_with_other_mods_keeps_the_installed_table() {
+        let table = |blocks: BTreeMap<String, String>| {
+            BlockEntityTypes::new(blocks, vec!["mod:own".into(), "mod:other".into()])
+        };
+        let slot = OnceLock::new();
+        assert!(keep_or_freeze(
+            &slot,
+            table([("mod:machine".into(), "mod:own".into())].into())
+        ));
+        // The same table again, as a reload with the same mods builds it.
+        assert!(keep_or_freeze(
+            &slot,
+            table([("mod:machine".into(), "mod:own".into())].into())
+        ));
+        // Another one is reported, not refused, and the first stays in force.
+        assert!(!keep_or_freeze(
+            &slot,
+            table([("mod:press".into(), "mod:other".into())].into())
+        ));
+        let installed = slot.get().unwrap();
+        assert_eq!(installed.type_for("mod:machine"), Some("mod:own"));
+        assert_eq!(installed.type_for("mod:press"), None);
     }
 
     #[test]

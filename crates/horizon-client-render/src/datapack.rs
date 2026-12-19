@@ -319,24 +319,65 @@ pub fn screen_packs(dir: &Path, resources: &Path) -> Vec<crate::pack_screen::Pac
 /// such folder, and without one nothing here happens.
 pub const NEW_WORLD_PACKS: &str = "new-world-datapacks";
 
-/// Create World's temporary pack folder holding `game_dir`'s [`NEW_WORLD_PACKS`], and their ids,
-/// to show them selected in the Data Packs screen. `None` when there are none.
+/// The folder of a game folder where an imported data pack lands (`import.rs`). Its packs are
+/// not on for new worlds: Create World's Data Packs screen offers them, off until picked.
+pub const IMPORTED_PACKS: &str = "datapacks";
+
+/// Create World's temporary pack folder, and the ids of the packs to show selected in the Data
+/// Packs screen. The folder holds `game_dir`'s [`NEW_WORLD_PACKS`] (the ids returned) and,
+/// offered but not chosen, its [`IMPORTED_PACKS`]; a pack of the same name in both is the
+/// first. `None` when there are no packs in either.
 pub fn seed_create_world(game_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
     let from = game_dir.join(NEW_WORLD_PACKS);
-    let ids: Vec<String> = discover_folder(&from).into_iter().map(|p| p.id).collect();
-    if ids.is_empty() {
+    let imported = game_dir.join(IMPORTED_PACKS);
+    let chosen: Vec<String> = discover_folder(&from).into_iter().map(|p| p.id).collect();
+    let offered: Vec<String> = discover_folder(&imported)
+        .into_iter()
+        .map(|p| p.id)
+        .filter(|id| !chosen.contains(id))
+        .collect();
+    if chosen.is_empty() && offered.is_empty() {
         return None;
     }
-    let seeded = temp_folder()
-        .map_err(|e| e.to_string())
-        .and_then(|dir| copy(&from, &dir).map(|()| dir));
+    let seeded = temp_folder().map_err(|e| e.to_string()).and_then(|dir| {
+        let from = (!chosen.is_empty()).then_some(from.as_path());
+        match fill_create_world(from, &imported, &offered, &dir) {
+            Ok(()) => Ok(dir),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(e)
+            }
+        }
+    });
     match seeded {
-        Ok(dir) => Some((dir, ids)),
+        Ok(dir) => Some((dir, chosen)),
         Err(e) => {
             log::warn!("Horizon: data packs for new worlds: {e}");
             None
         }
     }
+}
+
+/// Copy into `dir` the chosen packs' folder `from` (when there is one) and the packs `offered`
+/// from `imported`, the chosen packs first.
+fn fill_create_world(
+    from: Option<&Path>,
+    imported: &Path,
+    offered: &[String],
+    dir: &Path,
+) -> Result<(), String> {
+    if let Some(from) = from {
+        copy(from, dir)?;
+    }
+    for id in offered {
+        let name = id.strip_prefix("file/").unwrap_or(id);
+        let to = dir.join(name);
+        // A file system that ignores case can have the chosen pack here already.
+        if !to.exists() {
+            copy(&imported.join(name), &to)?;
+        }
+    }
+    Ok(())
 }
 
 /// A world about to be created without Create World (`--world`, the control socket) gets
@@ -1640,6 +1681,50 @@ mod tests {
         std::fs::write(old.join("level.dat"), "").unwrap();
         install_new_world_packs(&game, &old).unwrap();
         assert!(discover(&old).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imported_packs_are_offered_to_create_world_but_not_chosen() {
+        let root = std::env::temp_dir().join(format!("hz-imported-packs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (game, world) = (root.join("game"), root.join("world"));
+        let write = |folder: &str, pack: &str, note: &str| {
+            let dir = game.join(folder).join(pack);
+            std::fs::create_dir_all(&dir).unwrap();
+            let meta = r#"{"pack":{"description":"fixture","min_format":121,"max_format":121}}"#;
+            std::fs::write(dir.join("pack.mcmeta"), meta).unwrap();
+            std::fs::write(dir.join("note.txt"), note).unwrap();
+        };
+        let ids = |dir: &Path| -> Vec<String> {
+            discover_folder(dir).into_iter().map(|p| p.id).collect()
+        };
+        // An imported pack alone is in the folder, and nothing is chosen.
+        write(IMPORTED_PACKS, "imported", "imported");
+        let (temp, chosen) = seed_create_world(&game).unwrap();
+        assert!(chosen.is_empty());
+        assert_eq!(ids(&temp), ["file/imported"]);
+        let _ = std::fs::remove_dir_all(&temp);
+        // With chosen packs: a pack of the same name in both folders is the chosen one.
+        write(NEW_WORLD_PACKS, "void", "chosen");
+        write(NEW_WORLD_PACKS, "twin", "chosen");
+        write(IMPORTED_PACKS, "twin", "imported");
+        let (temp, chosen) = seed_create_world(&game).unwrap();
+        assert_eq!(chosen, ["file/twin", "file/void"]);
+        assert_eq!(ids(&temp), ["file/imported", "file/twin", "file/void"]);
+        let note = std::fs::read_to_string(temp.join("twin/note.txt")).unwrap();
+        assert_eq!(note, "chosen");
+        // The world made with the chosen packs gets the offered one switched off.
+        let mut selected = vec!["vanilla".to_owned()];
+        selected.extend(chosen);
+        install(&temp, &world, &selected).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(world.join("datapacks.json")).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({"enabled": selected, "disabled": ["file/imported"]})
+        );
+        let _ = std::fs::remove_dir_all(&temp);
         let _ = std::fs::remove_dir_all(&root);
     }
 

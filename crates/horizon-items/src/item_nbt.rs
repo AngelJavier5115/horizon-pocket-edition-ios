@@ -84,6 +84,30 @@ pub fn item_to_nbt_with_items(stack: &crate::items::ItemStack, items: &crate::it
     }
     Tag::compound(entries)
 }
+/// What a witch's main hand holds while it drinks: the potion's name, where an item's goes.
+/// They are no items, and a stack with one of these ids stands for the potion of that name.
+pub const DRUNK_POTIONS: [&str; 4] = [
+    "minecraft:healing",
+    "minecraft:water_breathing",
+    "minecraft:fire_resistance",
+    "minecraft:swiftness",
+];
+
+/// The potion a stack of item `id` stands for when `id` is one of the [`DRUNK_POTIONS`].
+pub fn drunk_potion(id: &str) -> Option<&'static str> {
+    DRUNK_POTIONS.iter().copied().find(|potion| *potion == id)
+}
+
+/// A stack of a drunk potion's name made what it stands for: a `minecraft:potion` carrying that
+/// potion (a witch killed mid-drink drops the potion it holds). Any other stack stays as it is.
+pub fn repair_drunk_potion(stack: &mut crate::items::ItemStack) {
+    let Some(potion) = drunk_potion(&stack.item) else {
+        return;
+    };
+    stack.item = Arc::from("minecraft:potion");
+    stack.data_mut().potion = Some(Arc::from(potion));
+}
+
 /// ItemStack.CODEC's count range is independent of the item's stack limit;
 /// an out-of-range count uses the field's default of one. The id is read as an
 /// `Identifier`: `stone` is `minecraft:stone` (a summoned display's or a
@@ -100,12 +124,15 @@ pub fn item_from_nbt(tag: &Tag) -> Option<crate::items::ItemStack> {
         .filter(|count| (1..=99).contains(count))
         .unwrap_or(1) as u32;
     let (damage, extra) = crate::item_data::decode_components(tag.get("components"));
-    Some(crate::items::ItemStack {
+    let mut stack = crate::items::ItemStack {
         item: Arc::from(id.as_str()),
         count,
         damage,
         extra,
-    })
+    };
+    // Worlds saved while a witch drank hold its potion's name as an item.
+    repair_drunk_potion(&mut stack);
+    Some(stack)
 }
 pub fn encode_items(slots: &[Option<crate::items::ItemStack>]) -> Tag {
     Tag::List(
@@ -220,6 +247,35 @@ mod tests {
         assert_eq!(read("nexo:ruby").map(|s| s.item), Some("nexo:ruby".into()));
         assert!(read("air").is_none());
         assert!(read("Stone").is_none(), "not a valid identifier");
+    }
+
+    /// A witch saved while it drank holds its potion's name as its item
+    /// (`minecraft:healing`); that loads as the potion, and saves as one.
+    #[test]
+    fn a_drunk_potion_s_name_loads_as_the_potion() {
+        for name in DRUNK_POTIONS {
+            let stack = item_from_nbt(&Tag::compound([("id", string(name))])).unwrap();
+            assert_eq!(&*stack.item, "minecraft:potion", "{name}");
+            assert_eq!((stack.count, stack.potion()), (1, Some(name)), "{name}");
+            let saved = item_to_nbt(&stack);
+            assert_eq!(saved.get("id"), Some(&string("minecraft:potion")), "{name}");
+            let back = item_from_nbt(&saved).unwrap();
+            assert_eq!(
+                (&*back.item, back.potion()),
+                ("minecraft:potion", Some(name))
+            );
+        }
+        // Real items, a potion included, stay as they are.
+        for id in ["minecraft:potion", "minecraft:stone", "minecraft:speed"] {
+            let stack = item_from_nbt(&Tag::compound([("id", string(id))])).unwrap();
+            assert_eq!((&*stack.item, stack.potion()), (id, None), "{id}");
+        }
+        let mut other = crate::items::ItemStack::new("minecraft:swiftness", 1);
+        repair_drunk_potion(&mut other);
+        assert_eq!(other.potion(), Some("minecraft:swiftness"));
+        let mut stone = crate::items::ItemStack::new("minecraft:stone", 2);
+        repair_drunk_potion(&mut stone);
+        assert_eq!(stone, crate::items::ItemStack::new("minecraft:stone", 2));
     }
 
     #[test]

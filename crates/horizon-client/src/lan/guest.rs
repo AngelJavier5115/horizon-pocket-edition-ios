@@ -1629,6 +1629,17 @@ fn trim_component(
         (material, pattern) => Component::TrimDirect { material, pattern },
     })
 }
+/// A stack inside another stack's contents (a bundle's, a container's, a crossbow's), as a
+/// template. None for one whose item has no id here (0 is air): a template has to name an item,
+/// and a reader refuses the whole stack that holds one that does not.
+fn nested_stack(
+    item_id: &dyn Fn(&str) -> i32,
+    synced_id: &dyn Fn(&str, &str) -> Option<i32>,
+    s: &ItemStack,
+) -> Option<Stack> {
+    let stack = network_stack(item_id, synced_id, s);
+    (stack.item != 0).then_some(stack)
+}
 /// Convert a borrowed item template with the same component codecs as inventory slots.
 pub(super) fn network_stack(
     item_id: &dyn Fn(&str) -> i32,
@@ -1955,7 +1966,7 @@ pub(super) fn network_stack(
             let charged = d
                 .charged
                 .iter()
-                .map(|c| network_stack(item_id, synced_id, c))
+                .filter_map(|c| nested_stack(item_id, synced_id, c))
                 .collect();
             stack.added.push((
                 horizon_protocol::item::component::CHARGED_PROJECTILES,
@@ -1970,7 +1981,9 @@ pub(super) fn network_stack(
             let slots: Vec<(i32, Stack)> = d
                 .container
                 .iter()
-                .map(|(slot, s)| (i32::from(*slot), network_stack(item_id, synced_id, s)))
+                .filter_map(|(slot, s)| {
+                    Some((i32::from(*slot), nested_stack(item_id, synced_id, s)?))
+                })
                 .collect();
             // The saved list names only the filled slots; the codec counts them
             // all, from the first to the last that holds one.
@@ -1997,7 +2010,7 @@ pub(super) fn network_stack(
             let contents = d
                 .bundle_contents
                 .iter()
-                .map(|c| network_stack(item_id, synced_id, c))
+                .filter_map(|c| nested_stack(item_id, synced_id, c))
                 .collect();
             stack.added.push((
                 horizon_protocol::item::component::BUNDLE_CONTENTS,
@@ -2656,6 +2669,56 @@ mod tests {
             template.component(component::CUSTOM_NAME),
             Some(Component::Text(_))
         ));
+    }
+
+    /// A stack inside a bundle, a container or a crossbow whose item has no id here
+    /// (0 is air) is left out: a reader refuses a template with no item, and with it the
+    /// whole stack that holds it.
+    #[test]
+    fn contents_with_no_item_id_are_left_out() {
+        let id = |name: &str| match name {
+            "minecraft:diamond" => 22,
+            "mod:gone" => 0,
+            _ => 7,
+        };
+        let gone = || ItemStack::new("mod:gone", 1);
+        let diamonds = || ItemStack::new("minecraft:diamond", 2);
+        let sent = |stack: ItemStack| stack_to_network(id, |_, _| None, &Some(stack)).unwrap();
+        let pairs = |stacks: &[horizon_protocol::item::Stack]| -> Vec<(i32, i32)> {
+            stacks.iter().map(|s| (s.item, s.count)).collect()
+        };
+
+        let mut bundle = ItemStack::new("minecraft:bundle", 1);
+        bundle.data_mut().bundle_contents = vec![gone(), diamonds()];
+        let bundle = sent(bundle);
+        let Some(Component::Stacks(held)) = bundle.component(component::BUNDLE_CONTENTS) else {
+            panic!("the bundle carried no contents");
+        };
+        assert_eq!(pairs(held), [(22, 2)]);
+
+        let mut crossbow = ItemStack::new("minecraft:crossbow", 1);
+        crossbow.data_mut().charged = vec![gone(), diamonds(), gone()];
+        let crossbow = sent(crossbow);
+        let Some(Component::Stacks(charged)) = crossbow.component(component::CHARGED_PROJECTILES)
+        else {
+            panic!("the crossbow carried no projectiles");
+        };
+        assert_eq!(pairs(charged), [(22, 2)]);
+
+        // The slot count follows the last slot that is still filled.
+        let mut boxed = ItemStack::new("minecraft:shulker_box", 1);
+        boxed.data_mut().container = vec![(0, gone()), (1, diamonds()), (2, gone())];
+        let boxed = sent(boxed);
+        let Some(Component::Raw(bytes)) = boxed.component(component::CONTAINER) else {
+            panic!("the box carried no container");
+        };
+        let mut r = Reader::new(bytes);
+        assert_eq!(r.count(256).unwrap(), 2);
+        assert!(!r.bool().unwrap());
+        assert!(r.bool().unwrap());
+        let template = horizon_protocol::item::Template::read(&mut r).unwrap();
+        assert_eq!((template.item, template.count), (22, 2));
+        assert_eq!(r.remaining(), 0);
     }
 
     /// The prepared game data a body needs, or `None` without it.

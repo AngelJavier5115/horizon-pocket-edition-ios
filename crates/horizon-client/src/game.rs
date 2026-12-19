@@ -5362,6 +5362,7 @@ impl Game<'_> {
             batch.text(atlas, text, (w - tw) / 2.0, h - 59.0, u32::MAX, true);
         }
         // The chat screen draws the focused chat itself; F1 hides the rest.
+        let mut tab_list_drawn = false;
         if self.screen == Screen::Chat {
             // The mod layers under the chat stay under the focused chat.
             self.draw_mod_gui_layers(Some("minecraft:chat"), &mut batch);
@@ -5369,9 +5370,16 @@ impl Game<'_> {
             if !self.overlay_holds_view() {
                 self.gui_layer("minecraft:chat", &mut batch, |g, batch| g.draw_chat(batch));
             }
-            self.gui_layer("minecraft:tab_list", &mut batch, |g, batch| {
-                g.draw_tab_list(batch);
-            });
+            tab_list_drawn = self
+                .gui_layer("minecraft:tab_list", &mut batch, |g, batch| {
+                    g.draw_tab_list(batch);
+                })
+                .is_some();
+        }
+        // The player list's layer polls the skins as it draws. A frame without it (the chat
+        // screen, F1, a mod hiding the layer) polls them here, so skins keep coming.
+        if !tab_list_drawn {
+            self.poll_skins_without_tab_list();
         }
         // The mod layers above the last vanilla layer drawn.
         self.draw_mod_gui_layers(None, &mut batch);

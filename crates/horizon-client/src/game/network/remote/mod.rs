@@ -89,6 +89,7 @@ mod entity_section_steps;
 mod item_use;
 mod queued_keys;
 mod remote_attributes;
+mod sprint_echo;
 mod tables;
 
 pub(super) use super::villager_client::builtin_registries;
@@ -598,6 +599,8 @@ pub(super) struct Remote {
     swap_presses: u32,
     last_input: u8,
     was_sprinting: bool,
+    /// The sprint commands sent that the server's own flags echo has not answered yet.
+    sprint_echo: sprint_echo::SprintEcho,
     /// The slot the server last heard (`MultiPlayerGameMode.carriedIndex`): a cell, so `send` can
     /// send a new one first (`ensureHasSentCarriedItem`).
     carried: std::cell::Cell<Option<usize>>,
@@ -909,6 +912,7 @@ impl Remote {
         self.steer_yaw = None;
         self.last_input = 0;
         self.was_sprinting = false;
+        self.sprint_echo.clear();
         self.carried.set(None);
         self.loaded_sent = false;
         self.predictions = Default::default();
@@ -1345,6 +1349,7 @@ impl Game<'_> {
             swap_presses: 0,
             last_input: 0,
             was_sprinting: false,
+            sprint_echo: Default::default(),
             carried: std::cell::Cell::new(None),
             was_shared_flags: 0,
             was_living_flags: 0,
@@ -1616,6 +1621,7 @@ impl Game<'_> {
             position_sender: Default::default(),
             last_input: 0,
             was_sprinting: false,
+            sprint_echo: Default::default(),
             was_shared_flags: 0,
             was_living_flags: 0,
             last_recorded_pose: None,
@@ -4068,6 +4074,7 @@ impl Game<'_> {
                     r.carried.set(Some(0));
                     // handleLogin makes a new ClientLevel: its predictions count from 0.
                     r.sequence = 0;
+                    r.sprint_echo.clear();
                     r.own_invisible = false;
                     r.own_on_fire = false;
                     r.online_mode = p.online_mode;
@@ -4189,6 +4196,8 @@ impl Game<'_> {
                     r.health = (20.0, 20, 5.0);
                     // handleRespawn: the new LocalPlayer is the camera.
                     r.camera = None;
+                    // The new player's sprint is its own: no earlier command is waiting.
+                    r.sprint_echo.clear();
                 }
                 self.capture(true);
                 if let Some((old_id, uuid)) = old_player {
@@ -4671,8 +4680,18 @@ impl Game<'_> {
                             // Invisibility effect's, or a plugin's that hides
                             // the real body under a pose (#3788).
                             (0, Value::Byte(flags)) => {
+                                // A start or stop of ours the server has not
+                                // answered yet is newer than this echo: the
+                                // sprint bit stays as sent, or the late echo
+                                // would undo it and flicker the sprint.
+                                let echoed_sprint = flags & 0x08 != 0;
+                                let sprint_current = self.remote.as_mut().is_none_or(|r| {
+                                    r.sprint_echo.accept(echoed_sprint, Instant::now())
+                                });
                                 if let Some(pl) = self.player.as_mut() {
-                                    pl.sprinting = flags & 0x08 != 0;
+                                    if sprint_current {
+                                        pl.sprinting = echoed_sprint;
+                                    }
                                     // Entity.DATA_SHARED_FLAGS_ID's fall-flying
                                     // bit (0x80, `Entity.setSharedFlag(7, ...)`):
                                     // `LivingEntity.updateFallFlying` clears the
@@ -8468,6 +8487,7 @@ impl Game<'_> {
         let sprint = |r: &mut Remote, out: &mut Vec<S>| {
             if sprinting != r.was_sprinting {
                 r.was_sprinting = sprinting;
+                r.sprint_echo.sent(sprinting, Instant::now());
                 out.push(S::PlayerCommand(play::PlayerCommand {
                     id: r.entity_id,
                     action: if sprinting { 1 } else { 2 },

@@ -1,12 +1,13 @@
 //! Ely.by's skin system (skinsystem.ely.by): the skins players without a Mojang account keep there
 //! under their name, which offline launchers and servers show. Asked by name without signing in,
-//! each name once a session on a thread of its own, the answers kept on disk so the next start
-//! shows them at once while it asks again; Skin Customization's Ely.by Skins turns it off
-//! (`elyby:off` in horizon-player.txt).
+//! each name once a session, a few at a time, the answers kept on disk so the next start shows
+//! them at once while it asks again; Skin Customization's Ely.by Skins turns it off (`elyby:off`
+//! in horizon-player.txt).
 use crate::{offline_name, skins::Textures};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// `GET /textures/{nickname}`: the skin's URL and model, 204 for a name without a skin.
 const TEXTURES: &str = "https://skinsystem.ely.by/textures/";
@@ -48,6 +49,13 @@ const KEPT_NAMES: usize = 512;
 /// What Ely.by answered for a name: its skin, or None for a name without one.
 type Answer = Option<Textures>;
 
+/// The threads that ask Ely.by: a busy server lists hundreds of names, which wait their turn
+/// instead of each starting a thread.
+const WORKERS: usize = 4;
+
+/// What a worker sends back: the name, and what Ely.by answered (None when it gave no answer).
+type Reply = (String, Option<Answer>);
+
 /// Names asked of Ely.by and what it answered, this session and the last ones.
 pub struct Lookup {
     /// This session's answers, by the name in lower case (Ely.by tells names apart without case).
@@ -58,8 +66,13 @@ pub struct Lookup {
     kept: HashMap<String, Answer>,
     file: Option<PathBuf>,
     /// None when Ely.by gave no answer (offline, a timeout): what was kept stays.
-    send: Sender<(String, Option<Answer>)>,
-    done: Receiver<(String, Option<Answer>)>,
+    send: Sender<Reply>,
+    done: Receiver<Reply>,
+    /// The names waiting for a worker, once the first one is asked: the workers end when this
+    /// does (the lookup is dropped).
+    queue: Option<Sender<String>>,
+    /// How a worker asks Ely.by for a name.
+    ask_ely_by: fn(&str) -> Option<Answer>,
 }
 
 impl Default for Lookup {
@@ -72,6 +85,8 @@ impl Default for Lookup {
             file: None,
             send,
             done,
+            queue: None,
+            ask_ely_by: fetch,
         }
     }
 }
@@ -105,19 +120,21 @@ impl Lookup {
             return answer.clone();
         }
         if self.asked.insert(key.clone()) {
-            let send = self.send.clone();
-            let ask = key.clone();
-            let asked = std::thread::Builder::new()
-                .name("ely.by".into())
-                .spawn(move || {
-                    let answer = fetch(&ask);
-                    let _ = send.send((ask, answer));
-                });
-            if let Err(e) = asked {
-                log::warn!("Horizon: Ely.by skin: {e}");
-            }
+            self.ask(key.clone());
         }
         self.kept.get(&key).cloned().flatten()
+    }
+
+    /// Puts `name` in line for a worker, starting the workers with the first.
+    fn ask(&mut self, name: String) {
+        if self.queue.is_none() {
+            self.queue = Some(start_workers(&self.send, self.ask_ely_by));
+        }
+        if let Some(queue) = &self.queue
+            && queue.send(name).is_err()
+        {
+            log::warn!("Horizon: Ely.by skin: no thread to ask");
+        }
     }
 
     /// Whether `name` waits for Ely.by with nothing kept to show meanwhile.
@@ -167,6 +184,38 @@ impl Lookup {
     }
 }
 
+/// Starts the workers, which take names from the returned queue and send their answers to
+/// `send`. A worker that cannot start leaves the others to take its names.
+fn start_workers(send: &Sender<Reply>, ask: fn(&str) -> Option<Answer>) -> Sender<String> {
+    let (queue, names) = channel();
+    let names = Arc::new(Mutex::new(names));
+    for _ in 0..WORKERS {
+        let (names, send) = (Arc::clone(&names), send.clone());
+        let started = std::thread::Builder::new()
+            .name("ely.by".into())
+            .spawn(move || work(&names, &send, ask));
+        if let Err(e) = started {
+            log::warn!("Horizon: Ely.by skin: {e}");
+        }
+    }
+    queue
+}
+
+/// One worker: asks for each name the queue hands it, until the lookup is gone.
+fn work(names: &Mutex<Receiver<String>>, send: &Sender<Reply>, ask: fn(&str) -> Option<Answer>) {
+    loop {
+        // The queue is locked only while this worker waits for a name: the others ask meanwhile.
+        let next = names.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        let Ok(name) = next else {
+            return;
+        };
+        let answer = ask(&name);
+        if send.send((name, answer)).is_err() {
+            return;
+        }
+    }
+}
+
 /// An answer as the file keeps it: `{"skin": url, "slim": bool}`, or null.
 fn value_of(answer: &Answer) -> serde_json::Value {
     match answer {
@@ -209,6 +258,8 @@ fn fetch(name: &str) -> Option<Answer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_skin_and_its_model_from_the_answer() {
@@ -286,6 +337,43 @@ mod tests {
         next.send.send(("steve".into(), None)).unwrap();
         assert!(next.textures("steve").is_some_and(|t| t.slim));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+    /// Ely.by's answer after a short wait, counting the names asked and how many were being
+    /// asked at once.
+    fn slow(_: &str) -> Option<Answer> {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(20));
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        Some(None)
+    }
+
+    #[test]
+    fn many_names_wait_for_a_few_threads() {
+        const NAMES: usize = 40;
+        let mut lookup = Lookup {
+            ask_ely_by: slow,
+            ..Lookup::default()
+        };
+        let names: Vec<String> = (0..NAMES).map(|i| format!("Player_{i}")).collect();
+        // A name asked again while it waits is not asked twice.
+        for name in names.iter().chain(&names) {
+            assert!(lookup.textures(name).is_none());
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while names.iter().any(|name| lookup.waiting(name)) {
+            assert!(Instant::now() < until, "the answers did not come");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(lookup.answers.len(), NAMES);
+        assert_eq!(ASKED.load(Ordering::SeqCst), NAMES);
+        assert!((1..=WORKERS).contains(&MOST.load(Ordering::SeqCst)));
     }
 
     #[test]

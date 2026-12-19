@@ -1241,7 +1241,7 @@ fn register_block_entity_types(
             .collect::<horizon_client::Result<_>>()?
     };
     if additions.is_empty() {
-        block_entity_types::install(types)?;
+        install_block_entity_types(types);
         return Ok(());
     }
     // Empty registration needs no block IDs or class data; requested additions do.
@@ -1293,8 +1293,17 @@ fn register_block_entity_types(
         }
         types.add_valid(block, kind)?;
     }
-    block_entity_types::install(types)?;
+    install_block_entity_types(types);
     Ok(())
+}
+
+/// The block entity types are set once per process, as the mods' mob effects are: a resource
+/// reload (a shader pack switched on, say) builds the table again, and when the mods in force
+/// then make a different one the game goes on with the one it started with.
+fn install_block_entity_types(types: horizon_client::block_entity_types::BlockEntityTypes) {
+    if !horizon_client::block_entity_types::install_or_keep(types) {
+        log::warn!("Horizon: the mods' block entity types changed; restart the game to use them");
+    }
 }
 
 /// Manifest identity for the configuration-phase mod check.

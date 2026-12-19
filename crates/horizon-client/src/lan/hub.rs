@@ -3247,9 +3247,10 @@ impl Hub {
         if (health - 1.0).abs() > f32::EPSILON && health != 20.0 {
             meta.push((9, serializer::FLOAT, Value::Float(health)));
         }
-        if skin != 0 {
-            meta.push((16, serializer::BYTE, Value::Byte(skin as i8)));
-        }
+        // Avatar.DATA_PLAYER_MODE_CUSTOMISATION, always there: all layers turned off is a 0 the
+        // others must hear, or they keep the layers the player had (a client that was sent
+        // nothing for it may show them all).
+        meta.push((16, serializer::BYTE, Value::Byte(skin as i8)));
         meta.extend(effect_meta);
         EntityState {
             id,
@@ -3264,10 +3265,11 @@ impl Hub {
             data: 0,
             meta,
             forced_meta: [0; 4],
-            // The effect swirls go back to none.
+            // The effect swirls go back to none, the skin layers to all off.
             defaults: vec![
                 (10, serializer::PARTICLES, Value::Particles(Vec::new())),
                 (11, serializer::BOOLEAN, Value::Bool(false)),
+                (16, serializer::BYTE, Value::Byte(0)),
             ],
             equipment,
             attributes,

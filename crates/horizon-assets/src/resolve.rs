@@ -122,6 +122,12 @@ impl ModelLibrary {
             visibility: BTreeMap::new(),
         }
     }
+    /// Whether a library takes `name` as a model's identifier: a lowercase `namespace:path`. A
+    /// model file of a resource pack whose name is not one (a capital letter, a space) has to be
+    /// left out before the library is built, or the whole library fails.
+    pub fn is_identifier(name: &str) -> bool {
+        identifier(name).is_ok()
+    }
     pub fn new(models: BTreeMap<String, CuboidModel>) -> Result<Self> {
         Self::from_models(
             models
@@ -754,6 +760,23 @@ mod tests {
             ("minecraft:item/x".to_owned(), model("{}")),
         ]);
         assert!(base.overlaid(twins).is_err());
+    }
+    #[test]
+    fn only_lowercase_identifiers_name_a_model() {
+        for name in ["horizon:block/stone", "item/stick", "a-b.c_d:e/f1"] {
+            assert!(ModelLibrary::is_identifier(name), "{name}");
+        }
+        for name in [
+            "horizon:Block",
+            "horizon:with space",
+            "Horizon:block",
+            "a:b:c",
+        ] {
+            assert!(!ModelLibrary::is_identifier(name), "{name}");
+        }
+        // The library refuses what the check does.
+        let model = CuboidModel::from_json("{}").unwrap();
+        assert!(ModelLibrary::new(BTreeMap::from([("horizon:Block".to_owned(), model)])).is_err());
     }
     #[test]
     fn absent_parents_fall_back_but_cycles_invalidate_descendants() {

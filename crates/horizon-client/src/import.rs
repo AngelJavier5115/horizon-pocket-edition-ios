@@ -185,7 +185,7 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
         Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack => {
             let (folder, what) = match kind {
                 Kind::ResourcePack => ("resourcepacks", "Resource pack"),
-                Kind::DataPack => ("datapacks", "Data pack"),
+                Kind::DataPack => (crate::datapack::IMPORTED_PACKS, "Data pack"),
                 _ => ("shaderpacks", "Shader pack"),
             };
             let dir = places.game.join(folder);

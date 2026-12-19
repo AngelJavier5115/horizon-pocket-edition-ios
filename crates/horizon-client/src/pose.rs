@@ -284,6 +284,10 @@ impl MotionWorld<'_, '_, '_> {
     /// `Entity.baseTick` still samples the fluids first, in the box the vehicle
     /// allows (the boat the game stores in the player's fluid state), so a boat
     /// afloat keeps the eyes dry.
+    /// `Player.aiStep` still refreshes `speed` from the movement speed
+    /// attribute: a player who joins seated would otherwise keep the starting 0
+    /// and the field of view, which divides by it, would stay zoomed in until
+    /// the player dismounts.
     pub fn passenger_pose_tick(&mut self) -> Result<()> {
         self.player.fluids.was_eye_in_water = self.player.is_eye_in_fluid(crate::motion::WATER);
         self.update_fluids()?;
@@ -295,6 +299,8 @@ impl MotionWorld<'_, '_, '_> {
         self.player.swimming = false;
         self.player.fall_flying = false;
         self.player.fall_fly_ticks = 0;
+        // Player.aiStep: the speed the field of view reads, as the walking tick sets it.
+        self.player.speed = self.player.attribute("minecraft:movement_speed")? as f32;
         self.update_player_pose()?;
         // A cushion's seat puts the feet in the support block, so neither
         // standing nor crawling fits and `updatePlayerPose` keeps the old
@@ -303,5 +309,53 @@ impl MotionWorld<'_, '_, '_> {
             self.player.set_pose(Pose::Standing)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{assets::Assets, motion::MotionResources, world::World};
+    use std::path::Path;
+
+    /// A player seated in a boat, a minecart or on a horse runs only the passenger tick. The
+    /// field of view divides by the player's `speed`: left at its starting 0, the view zoomed in
+    /// until the player dismounted.
+    #[test]
+    fn a_passenger_refreshes_its_speed() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/horizon-client")
+            .join(horizon_core::VANILLA_VERSION);
+        if !root.join("movement-properties.nbt").exists() {
+            return;
+        }
+        let assets = Assets::load(&root).unwrap();
+        let render = assets
+            .reload(&horizon_assets::resource_source::ResourceRoot::directory(
+                root.to_path_buf(),
+            ))
+            .unwrap();
+        let binding = crate::collisions::load(&root, assets.registry).unwrap();
+        let resources = MotionResources::load(&root, &assets).unwrap();
+        let mut scene = World::test_scene(&assets, &render, 2).unwrap();
+        let mut player = PlayerMotion::new(&resources, Vec3::new(20.5, 10.0, 20.5)).unwrap();
+        assert_eq!(player.speed, 0.0);
+        let mut w = MotionWorld {
+            tag_items: None,
+            block_registries: None,
+            loop_context: crate::test_resources::server_loop_context(),
+            damage_hooks: &crate::health::DamageHooks::NONE,
+            entities: &[],
+            player: &mut player,
+            scene: &mut scene,
+            assets: &assets,
+            collision_binding: &binding,
+            resources: &resources,
+            health: &resources.health,
+        };
+        w.passenger_pose_tick().unwrap();
+        let attribute = w.player.attribute("minecraft:movement_speed").unwrap() as f32;
+        assert!(attribute > 0.0);
+        assert_eq!(w.player.speed, attribute);
     }
 }

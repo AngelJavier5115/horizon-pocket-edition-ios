@@ -928,6 +928,14 @@ impl Game<'_> {
         }
         self.client_hooks_frame();
     }
+    /// A frame's skin work when the player list's layer did not run (the chat screen, F1, a mod
+    /// hiding the layer): what [`Self::draw_tab_list`] does for a hidden list. The HUD pass calls
+    /// this only for such a frame, so the skins are polled once a frame.
+    pub(super) fn poll_skins_without_tab_list(&mut self) {
+        self.flush_skin_slots();
+        self.update_remote_skins();
+        self.publish_tab_object_skins();
+    }
     /// `Hud.extractTabList`: the player list while the player-list key is
     /// held. A local world shows it with a joined LAN guest or a `list`
     /// objective.

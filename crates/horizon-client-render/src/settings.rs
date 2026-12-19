@@ -471,6 +471,8 @@ impl Settings {
         // Horizon's own key bindings live in horizon-extras.txt, not in options.txt.
         let emote = settings.extras.emote_key.clone();
         settings.keys.set("key.emote", &emote);
+        // So is Bedrock Inventory, saved by what turns it off: a file from before it has it on.
+        settings.bedrock_inventory = !settings.extras.java_creative_inventory;
         // The loaded set is the active one: `keybind` text components show its keys.
         settings.keys.sync_action_bindings();
         // `Options.load`: `sharePresence` decides what the friends service posts.
@@ -568,8 +570,8 @@ impl Settings {
             improved_transparency: f.bool("improvedTransparency"),
             attack_indicator: f.int("attackIndicator") as u8,
             inactivity_fps_limit: f.name("inactivityFpsLimit"),
-            // Saved by what turns it off, so a file from before it has it on.
-            bedrock_inventory: !f.bool("javaCreativeInventory"),
+            // Kept in the extras file, which `load` reads it from, not in options.txt.
+            bedrock_inventory: true,
             prioritize_chunk_updates: f.int("prioritizeChunkUpdates") as u8,
             menu_blur: f.int("menuBackgroundBlurriness"),
             invert_x: f.bool("invertXMouse"),
@@ -676,7 +678,6 @@ impl Settings {
         put_b(&mut f, "improvedTransparency", self.improved_transparency);
         put_i(&mut f, "attackIndicator", i32::from(self.attack_indicator));
         put_name(&mut f, "inactivityFpsLimit", &self.inactivity_fps_limit);
-        put_b(&mut f, "javaCreativeInventory", !self.bedrock_inventory);
         put_i(
             &mut f,
             "prioritizeChunkUpdates",
@@ -765,8 +766,9 @@ impl Settings {
             video_modes: self.video_modes.clone(),
             ..Self::from_file(file)
         };
-        // Horizon's own bindings aren't in options.txt.
+        // Horizon's own bindings and Bedrock Inventory aren't in options.txt.
         next.keys.set("key.emote", self.keys.get("key.emote"));
+        next.bedrock_inventory = self.bedrock_inventory;
         Ok(next)
     }
     /// The `options.txt` text (Options.save).
@@ -785,6 +787,7 @@ impl Settings {
             let _ = self.raised.save(&dir.join(crate::raised::FILE));
             let mut extras = self.extras.clone();
             extras.emote_key = self.keys.get("key.emote").to_owned();
+            extras.java_creative_inventory = !self.bedrock_inventory;
             extras.save(dir);
             horizon_hooks::settings::engine::save_own(dir, &[crate::extras::FILE]);
             self.mods.save(&crate::logging::shared_dir(dir));
@@ -1208,6 +1211,38 @@ mod tests {
             Settings::load(&options).keys.get("key.emote"),
             "key.keyboard.b"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bedrock_inventory_is_kept_in_the_extras_file() {
+        let dir = scratch("bedrock-inventory");
+        let options = dir.join("options.txt");
+        // On by default: a file from before it, and none at all, have it on, and no extras
+        // file is made for it.
+        Settings::default().save(&options);
+        assert!(!dir.join(crate::extras::FILE).exists());
+        assert!(Settings::load(&options).bedrock_inventory);
+        // Turned off: it stays off at the next launch, and options.txt stays vanilla's.
+        let mut s = Settings::load(&options);
+        s.bedrock_inventory = false;
+        s.save(&options);
+        let vanilla = fs::read_to_string(&options).unwrap();
+        assert!(!vanilla.contains("javaCreativeInventory"), "{vanilla}");
+        let extras = fs::read_to_string(dir.join(crate::extras::FILE)).unwrap();
+        assert!(
+            extras.lines().any(|l| l == "javaCreativeInventory:true"),
+            "{extras}"
+        );
+        let back = Settings::load(&options);
+        assert!(!back.bedrock_inventory);
+        // horizon-ctl options-set rebuilds from options.txt text and keeps it.
+        assert!(!back.with_option("fov", "90").unwrap().bedrock_inventory);
+        // Turned on again.
+        let mut s = back;
+        s.bedrock_inventory = true;
+        s.save(&options);
+        assert!(Settings::load(&options).bedrock_inventory);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -13,6 +13,8 @@ const SKIN_LAYERS_KEY: &str = "threeDSkinLayers";
 /// The emote wheel's key, here and in the `key_key.emote` line #10092 wrote to `options.txt`.
 const EMOTE_KEY: &str = "emoteKey";
 const OLD_EMOTE_LINE: &str = "key_key.emote";
+/// The line that turns Bedrock Inventory off (`java_creative_inventory`).
+const JAVA_CREATIVE_KEY: &str = "javaCreativeInventory";
 
 /// The minimap's sizes in GUI pixels, and its zooms in blocks per pixel.
 pub const MINIMAP_SIZES: [(u8, &str); 3] = [(64, "Small"), (96, "Medium"), (128, "Large")];
@@ -133,6 +135,10 @@ pub struct Extras {
     /// painted texel of a player's outer layer drawn as a slab
     /// (`horizon_client::mobs::skin_layers`).
     pub three_d_skin_layers: bool,
+    /// The creative screen as Java's, without the inventory and crafting grid beside it
+    /// (`javaCreativeInventory`). Saved by what turns Bedrock Inventory off, so a file from
+    /// before it has it on.
+    pub java_creative_inventory: bool,
     /// The PvP & HUD page's options (`pvp`).
     pub pvp: crate::pvp::Pvp,
 }
@@ -185,6 +191,7 @@ impl Default for Extras {
             music_off: Vec::new(),
             music_page: false,
             three_d_skin_layers: false,
+            java_creative_inventory: false,
             pvp: Default::default(),
         }
     }
@@ -293,6 +300,7 @@ impl Extras {
                 }
                 "musicPage" => e.music_page = flag(e.music_page),
                 SKIN_LAYERS_KEY => e.three_d_skin_layers = flag(e.three_d_skin_layers),
+                JAVA_CREATIVE_KEY => e.java_creative_inventory = flag(e.java_creative_inventory),
                 key => {
                     e.pvp.parse_line(key, value);
                 }
@@ -356,6 +364,10 @@ impl Extras {
             bool_text(self.three_d_skin_layers),
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
+        text.push_str(&format!(
+            "{JAVA_CREATIVE_KEY}:{}\n",
+            bool_text(self.java_creative_inventory)
+        ));
         self.pvp.serialize(&mut text);
         text
     }
@@ -842,6 +854,15 @@ mod tests {
             ..Extras::default()
         };
         assert!(Extras::parse(&on.serialize()).wheel_cycles_settings);
+    }
+
+    #[test]
+    fn bedrock_inventory_stays_on_until_its_line_turns_it_off() {
+        assert!(!Extras::default().java_creative_inventory);
+        assert!(!Extras::parse("javaCreativeInventory:maybe\n").java_creative_inventory);
+        let off = Extras::parse("javaCreativeInventory:true\n");
+        assert!(off.java_creative_inventory);
+        assert!(Extras::parse(&off.serialize()).java_creative_inventory);
     }
 
     #[test]

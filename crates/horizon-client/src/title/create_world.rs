@@ -186,7 +186,8 @@ impl WorldOptions {
         self.additional_data_packs = packs;
     }
     /// A fresh Create New World in the game folder (the working directory): the defaults, with
-    /// the packs this game folder gives every new world.
+    /// the packs this game folder gives every new world chosen, and the data packs imported
+    /// into its `datapacks` folder offered in the Data Packs screen, not chosen.
     pub(super) fn for_new_world() -> Self {
         let seeded = std::env::current_dir()
             .ok()

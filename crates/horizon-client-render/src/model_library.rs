@@ -33,7 +33,9 @@ impl AssetReader for RootAssets {
     }
 }
 impl ParsedModels {
-    /// Every `models/**.json` of a namespace directory, by identifier.
+    /// Every `models/**.json` of a namespace directory, by identifier. A file whose name is no
+    /// identifier (a capital letter, a space) is left out with a warning: it cannot be a model,
+    /// and it must not stop the library of all the others.
     pub fn load(source: &ResourceSource) -> Self {
         let files: Vec<_> = source
             .list_under("assets", &["models"])
@@ -41,7 +43,14 @@ impl ParsedModels {
             .filter_map(|name| {
                 let (namespace, path) = name.strip_prefix("assets/")?.split_once('/')?;
                 let path = path.strip_prefix("models/")?.strip_suffix(".json")?;
-                Some((format!("{namespace}:{path}"), name))
+                let id = format!("{namespace}:{path}");
+                if !ModelLibrary::is_identifier(&id) {
+                    log::warn!(
+                        "Horizon: model file {name} left out: its name is not an identifier"
+                    );
+                    return None;
+                }
+                Some((id, name))
             })
             .collect();
         let parsed = crate::par::par_map(&files, |(_, path)| {
@@ -285,8 +294,9 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(items.resolve("horizon:nested/child")?.elements().len(), 1);
-        // An unrelated bad item identifier must not make block preparation fail
-        // (which would trigger resource-pack rollback at a different stage).
+        // A model file whose name is no identifier is left out: it fails neither block
+        // preparation (which would trigger resource-pack rollback at a different stage)
+        // nor the item library.
         fixture.write("horizon:INVALID", "{}");
         let parsed = ParsedModels::load(&ResourceSource::directory(fixture.0.clone()));
         assert!(
@@ -297,7 +307,30 @@ mod tests {
                 )
                 .is_ok()
         );
-        assert!(parsed.into_item_library().is_err());
+        let items = parsed.into_item_library()?;
+        assert_eq!(items.resolve("horizon:nested/child")?.elements().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_model_file_with_a_bad_name_leaves_the_others_loading() -> Result<()> {
+        let fixture = Fixture(
+            std::env::temp_dir().join(format!("horizon-bad-model-names-{}", std::process::id())),
+        );
+        let cube = r##"{"textures":{"all":"block/stone"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"up":{"texture":"#all"}}}]}"##;
+        fixture.write("horizon:good", cube);
+        fixture.write("horizon:nested/fine", cube);
+        fixture.write("horizon:Capital", cube);
+        fixture.write("horizon:nested/with space", cube);
+        let source = ResourceSource::directory(fixture.0.clone());
+        let parsed = ParsedModels::load(&source);
+        let blocks = parsed.block_library(&source, vec!["horizon:good".into()])?;
+        assert_eq!(blocks.resolve("horizon:good")?.elements().len(), 1);
+        let items = parsed.into_item_library()?;
+        for name in ["horizon:good", "horizon:nested/fine"] {
+            assert!(items.resolves(name), "{name}");
+            assert_eq!(items.resolve(name)?.elements().len(), 1, "{name}");
+        }
         Ok(())
     }
 

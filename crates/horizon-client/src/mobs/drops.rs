@@ -257,6 +257,7 @@ pub fn slot_item(m: &Mob, slot: &str) -> Option<LootStack> {
         1
     };
     let mut stack = loot_stack(item?, count as i32);
+    drunk_potion_loot(&mut stack);
     if slot == "body" && m.species() == Species::Wolf {
         stack.damage = m.extra.body_damage();
     }
@@ -276,6 +277,14 @@ pub fn slot_item(m: &Mob, slot: &str) -> Option<LootStack> {
         }
     }
     Some(stack)
+}
+/// A witch drinking holds the potion's name in its hand, where an item's goes (`witch::drink`),
+/// and that is no item: what it drops is the potion.
+fn drunk_potion_loot(stack: &mut LootStack) {
+    if let Some(potion) = horizon_items::item_nbt::drunk_potion(&stack.item) {
+        stack.item = "minecraft:potion".to_owned();
+        stack.potion = Some(potion.to_owned());
+    }
 }
 /// The `finalize` slot of a drop slot's name, for the slots a stack is kept in.
 fn slot_index(slot: &str) -> Option<usize> {
@@ -304,6 +313,7 @@ fn slot_drop(m: &Mob, slot: &str, stack: LootStack) -> Drop {
     match stored_slot_stack(m, slot).filter(|_| m.species() != Species::Panda) {
         Some(mut full) => {
             full.damage = stack.damage.max(0) as u32;
+            horizon_items::item_nbt::repair_drunk_potion(&mut full);
             Drop::Stack(full)
         }
         None => Drop::Item(stack),
@@ -408,11 +418,12 @@ pub fn drop_preserved_equipment(m: &mut Mob) -> Vec<crate::items::ItemStack> {
                 _ => None,
             };
             if let Some(eq) = eq_slot
-                && let Some(stack) = super::finalize::equipment_stack(m, eq)
+                && let Some(mut stack) = super::finalize::equipment_stack(m, eq)
                 && stack.count > 0
                 && &*stack.item != "minecraft:air"
             {
                 clear_slot(m, slot);
+                horizon_items::item_nbt::repair_drunk_potion(&mut stack);
                 dropped.push(stack);
             }
         }
@@ -1183,6 +1194,33 @@ mod slot_tests {
             &mut LegacyRandom::new(7),
         );
         assert!(!helmet(&out), "no timer, no equipment: {out:?}");
+    }
+
+    /// A witch killed while it drinks holds its potion's name where an item's goes
+    /// (`minecraft:healing`): what it drops is a real potion, never that name.
+    #[test]
+    fn a_drinking_witch_drops_the_potion_it_holds() {
+        for name in horizon_items::item_nbt::DRUNK_POTIONS {
+            let mut witch = mob("minecraft:witch", Species::Witch);
+            witch.extra.set_main_hand(Some(name.into()));
+            let stack = slot_item(&witch, "mainhand").unwrap();
+            assert_eq!(stack.item, "minecraft:potion", "{name}");
+            assert_eq!(stack.potion.as_deref(), Some(name), "{name}");
+            // The chance of a held item above one keeps it through any death.
+            witch.extra.drop_chances = Some(Box::new([2.0; 8]));
+            let drops = drop_preserved_equipment(&mut witch);
+            assert_eq!(drops.len(), 1, "{name}");
+            assert_eq!(&*drops[0].item, "minecraft:potion", "{name}");
+            assert_eq!(drops[0].potion(), Some(name), "{name}");
+        }
+        // Any other item is dropped as it is.
+        let mut witch = mob("minecraft:witch", Species::Witch);
+        witch.extra.set_main_hand(Some("minecraft:potion".into()));
+        let stack = slot_item(&witch, "mainhand").unwrap();
+        assert_eq!(
+            (stack.item.as_str(), stack.potion),
+            ("minecraft:potion", None)
+        );
     }
 
     #[test]
