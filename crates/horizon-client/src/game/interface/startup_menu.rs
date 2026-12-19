@@ -1676,6 +1676,16 @@ impl Loading {
                             event.text.as_deref(),
                         );
                         self.menu_option_events(events);
+                    } else if !handled
+                        && matches!(event.physical_key, PhysicalKey::Unidentified(_))
+                        && self.menu.options.typing()
+                        && let Some(text) = event.text.as_deref()
+                    {
+                        // An iPhone's keyboard: its characters come with no key code.
+                        let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+                        if !typed.is_empty() {
+                            self.menu.options.type_text(atlas, &typed);
+                        }
                     }
                 } else {
                     let batch = HudBatch::new(self.menu_size(), self.settings.gui_scale_inputs());

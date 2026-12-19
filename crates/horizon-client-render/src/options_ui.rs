@@ -4001,6 +4001,8 @@ impl OptionsUi {
                     .as_ref()
                     .is_some_and(|p| p.search_focused()),
                 Page::ControllerRadialName => self.radial_name_typing(),
+                // Raised's Add and Rename windows: the box a group's name is typed in.
+                Page::Raised => self.raised_name.focused,
                 _ => match self.shell() {
                     Some(shell) => shell.typing(),
                     None => self.settings_search_active(),
@@ -12145,8 +12147,14 @@ mod tests {
             !ui.text_focused(),
             "the box waits for a tap, as the mod's does"
         );
+        assert!(!ui.typing());
         tap(&mut ui, &mut s, popup(size, View::Add).input);
         assert!(ui.text_focused());
+        // The game takes typed characters only while `typing` says a box has the focus.
+        assert!(
+            ui.typing(),
+            "the name box is a text box the game types into"
+        );
         assert_eq!(ui.focused_text().map(|text| text.index), Some(5));
         ui.type_text(&atlas, "Mine");
         let events = ui.key(&mut s, &atlas, KeyCode::Enter, None);
