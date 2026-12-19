@@ -1,18 +1,17 @@
-//! Raised's screens, as the mod draws them (`client/gui/screens` in `yurisuika/Raised`): the list
-//! of groups, the editor of one group (its layers, where each one sits), the settings, and the
-//! small windows that add, rename and remove a group. `raised.rs` holds what they edit. Where the
-//! mod has two sliders for the group's offsets there is one button, Move On Screen, which has the
-//! game open the drag editor over the world (`game/interface/raised_place.rs`).
+//! Raised's profiles, on screens drawn as the mod draws its own (`client/gui/screens` in
+//! `yurisuika/Raised`): the list of profiles, the settings, and the small windows that save,
+//! rename and delete one. A profile is a layout of the HUD saved by name (`raised.rs` holds
+//! them). A tap on one takes it up at once, and what is moved afterwards is kept in the one in
+//! use. Move On Screen has the game open the drag editor over the world, where the layers are
+//! dragged (`game/interface/raised_place.rs`).
 //!
-//! The sizes, the places, the textures and the words are the mod's, so what its players know
-//! works here. A finger needs two things the mod's mouse does not, and they are the only
-//! differences: a tap on a layer moves it between the lists (a mouse has a hover to show the
-//! arrow, a finger has none), and a line or two of help stands under the window where the screen
-//! has room for them.
+//! The sizes, the places, the textures and the look are the mod's, so the screens feel the same to
+//! a player who knows them. A line or two of help stands under the window where the screen has
+//! room for it.
 
 use crate::{
     hud::{HudAtlas, HudBatch, rgba},
-    raised::{self, Config, Position},
+    raised::Config,
     text::Text,
     ui,
 };
@@ -32,102 +31,25 @@ const ENTRY: f32 = ROW + 2.0 * GAP;
 const WHEEL: f32 = 18.0;
 const BAR: f32 = 6.0;
 const GRAY: u32 = 0xFFAA_AAAA;
-/// The longest name a group may have (the mod's box takes 32 characters).
+/// The longest name a profile may have (the mod's box takes 32 characters).
 pub const NAME_MAX: usize = 32;
 
-/// The mod's textures, by their names under `raised:gui/sprites/`: its three windows, the arrows
-/// of its layer lists, the nine glyphs of the position button (one sheet, 16 pixels each) and
-/// the icon of each layer of the game.
+/// The mod's textures, by their names under `raised:gui/sprites/`: its two windows, and the
+/// hotbar's square selection indicator.
 const SPRITES: &[(&str, &[u8])] = &[
     (
         "select/background",
         include_bytes!("../../horizon-client/assets/raised/select_background.png"),
     ),
     (
-        "edit/background",
-        include_bytes!("../../horizon-client/assets/raised/edit_background.png"),
-    ),
-    (
         "popup/background",
         include_bytes!("../../horizon-client/assets/raised/popup_background.png"),
-    ),
-    (
-        "layer_list/select",
-        include_bytes!("../../horizon-client/assets/raised/select.png"),
-    ),
-    (
-        "layer_list/select_highlighted",
-        include_bytes!("../../horizon-client/assets/raised/select_highlighted.png"),
-    ),
-    (
-        "layer_list/unselect",
-        include_bytes!("../../horizon-client/assets/raised/unselect.png"),
-    ),
-    (
-        "layer_list/unselect_highlighted",
-        include_bytes!("../../horizon-client/assets/raised/unselect_highlighted.png"),
-    ),
-    (
-        "position",
-        include_bytes!("../../horizon-client/assets/raised/position.png"),
     ),
     // The hotbar's square selection indicator, which Replace draws (a pack's own wins, as
     // `hud/hotbar_selection`: `raised::SQUARE_SPRITE_KEY`).
     (
         "hud/hotbar_selection_default",
         include_bytes!("../../horizon-client/assets/raised/hotbar_selection.png"),
-    ),
-    (
-        "layer/default",
-        include_bytes!("../../horizon-client/assets/raised/layer_default.png"),
-    ),
-    (
-        "layer/minecraft/action_bar",
-        include_bytes!("../../horizon-client/assets/raised/layer_action_bar.png"),
-    ),
-    (
-        "layer/minecraft/bossbar",
-        include_bytes!("../../horizon-client/assets/raised/layer_bossbar.png"),
-    ),
-    (
-        "layer/minecraft/chat",
-        include_bytes!("../../horizon-client/assets/raised/layer_chat.png"),
-    ),
-    (
-        "layer/minecraft/chat_input",
-        include_bytes!("../../horizon-client/assets/raised/layer_chat_input.png"),
-    ),
-    (
-        "layer/minecraft/closed_captions",
-        include_bytes!("../../horizon-client/assets/raised/layer_closed_captions.png"),
-    ),
-    (
-        "layer/minecraft/effects",
-        include_bytes!("../../horizon-client/assets/raised/layer_effects.png"),
-    ),
-    (
-        "layer/minecraft/hotbar",
-        include_bytes!("../../horizon-client/assets/raised/layer_hotbar.png"),
-    ),
-    (
-        "layer/minecraft/player_list",
-        include_bytes!("../../horizon-client/assets/raised/layer_player_list.png"),
-    ),
-    (
-        "layer/minecraft/scoreboard",
-        include_bytes!("../../horizon-client/assets/raised/layer_scoreboard.png"),
-    ),
-    (
-        "layer/minecraft/titles",
-        include_bytes!("../../horizon-client/assets/raised/layer_titles.png"),
-    ),
-    (
-        "layer/minecraft/toasts",
-        include_bytes!("../../horizon-client/assets/raised/layer_toasts.png"),
-    ),
-    (
-        "layer/minecraft/unknown",
-        include_bytes!("../../horizon-client/assets/raised/layer_unknown.png"),
     ),
 ];
 
@@ -152,16 +74,14 @@ pub fn builtin_sprites(images: &[Image]) -> Vec<Image> {
         .collect()
 }
 
-/// Which screen of the mod is up.
+/// Which screen is up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
-    /// `SelectScreen`: the groups.
+    /// The profiles.
     #[default]
     Select,
-    /// `EditScreen`: one group's layers and offsets.
-    Edit,
-    /// `SettingsScreen`, `AddScreen`, `RenameScreen` and `RemoveScreen`: small windows over the
-    /// groups.
+    /// The settings, and the windows that save a profile (`Add`), rename the one in use and delete
+    /// it (`Remove`), over the profiles.
     Settings,
     Add,
     Rename,
@@ -178,36 +98,18 @@ pub enum Click {
     Changed,
     /// Move On Screen: the options open Raised's editor over the game, where the layers are dragged.
     Place,
-    /// The cross of the groups' screen: the page closes.
+    /// The cross of the profiles' screen: the page closes.
     Done,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum List {
-    Groups,
-    Selected,
-    Available,
-}
-
-/// Raised's screens and what is picked on them.
+/// The profiles' screen and what is up over it.
 #[derive(Default)]
 pub struct RaisedScreen {
     view: View,
-    /// The group picked on the groups' screen, which Edit, Rename and Remove act on.
-    group: Option<String>,
-    /// The mod whose layers the editor's right list shows: its place in `layer_namespaces`.
-    namespace: usize,
-    groups: ui::Scroll,
-    selected: ui::Scroll,
-    available: ui::Scroll,
-    /// The row picked in the selected layers' list (a press on it, its position button too): it stays
-    /// lit, as a list's picked row.
-    picked: Option<String>,
-    /// The row picked in the available layers' list.
-    picked_available: Option<String>,
+    profiles: ui::Scroll,
     /// Whether a world is open: the layers are dragged on its HUD.
     in_world: bool,
-    /// The groups' list brings the picked group into view the next time it is drawn.
+    /// The list brings the profile in use into view the next time it is drawn.
     reveal: bool,
     /// How much of the screen's bottom, in GUI pixels, the phone's keyboard covers: the name
     /// windows rise above it, so what is typed shows.
@@ -236,7 +138,10 @@ pub(crate) struct Select {
     pub(crate) close: Rect,
     pub(crate) settings: Rect,
     pub(crate) list: Rect,
-    pub(crate) edit: Rect,
+    /// Move On Screen, across the panel.
+    pub(crate) place: Rect,
+    /// The three under it: rename the profile in use, save what is on screen as a new one, and
+    /// delete the one in use.
     pub(crate) rename: Rect,
     pub(crate) add: Rect,
     pub(crate) remove: Rect,
@@ -247,53 +152,19 @@ pub(crate) fn select(size: (f32, f32)) -> Select {
     let (x, y) = (frame[0] + PAD, frame[1] + PAD);
     let (w, h) = (frame[2] - 2.0 * PAD, frame[3] - 2.0 * PAD);
     let bottom = y + h - ROW;
-    // Edit and Rename share what the two squares and the gaps leave.
-    let wide = (w - (GAP + (GAP + ROW + GAP + ROW))) / 2.0;
+    // The three buttons of the bottom row share it; the last takes what the others leave.
+    let third = ((w - 2.0 * GAP) / 3.0).floor();
+    let last = x + 2.0 * (third + GAP);
     Select {
         frame,
         panel: [x, y, w, h],
         close: [x, y, ROW, ROW],
         settings: [x + w - ROW, y, ROW, ROW],
-        list: [x + 1.0, y + STEP + 1.0, w - 2.0, h - 2.0 - 2.0 * STEP],
-        edit: [x, bottom, wide, ROW],
-        rename: [x + wide + GAP, bottom, wide, ROW],
-        add: [x + w - ROW - GAP - ROW, bottom, ROW, ROW],
-        remove: [x + w - ROW, bottom, ROW, ROW],
-    }
-}
-
-pub(crate) struct Edit {
-    pub(crate) frame: Rect,
-    /// The two panels: the group's layers, and the mod's.
-    pub(crate) left: Rect,
-    pub(crate) right: Rect,
-    pub(crate) back: Rect,
-    pub(crate) previous: Rect,
-    pub(crate) next: Rect,
-    pub(crate) selected: Rect,
-    pub(crate) available: Rect,
-    /// Move On Screen, where the mod has its two sliders.
-    pub(crate) place: Rect,
-}
-
-pub(crate) fn edit(size: (f32, f32)) -> Edit {
-    let frame = window(size, 320.0, 240.0);
-    let (left, top) = (frame[0] + PAD, frame[1] + PAD);
-    let w = (frame[2] - (6.0 + 2.0 * PAD)) / 2.0;
-    let h = frame[3] - 2.0 * PAD;
-    let right = left + w + 6.0;
-    let slider = top + h - ROW;
-    let list = |x: f32| [x + 1.0, top + STEP + 1.0, w - 2.0, h - 2.0 - 2.0 * STEP];
-    Edit {
-        frame,
-        left: [left, top, w, h],
-        right: [right, top, w, h],
-        back: [left, top, ROW, ROW],
-        previous: [right, top, ROW, ROW],
-        next: [right + w - ROW, top, ROW, ROW],
-        selected: list(left),
-        available: list(right),
-        place: [left, slider, 2.0 * w + 6.0, ROW],
+        list: [x + 1.0, y + STEP + 1.0, w - 2.0, h - 2.0 - 3.0 * STEP],
+        place: [x, bottom - STEP, w, ROW],
+        rename: [x, bottom, third, ROW],
+        add: [x + third + GAP, bottom, third, ROW],
+        remove: [last, bottom, x + w - last, ROW],
     }
 }
 
@@ -301,7 +172,7 @@ pub(crate) struct Popup {
     pub(crate) frame: Rect,
     pub(crate) panel: Rect,
     pub(crate) close: Rect,
-    /// The box a name goes in (Add, Rename).
+    /// The box a name goes in (Save As, Rename).
     pub(crate) input: Rect,
     /// The button that does it: Confirm, or the selection indicator's cycle button.
     pub(crate) main: Rect,
@@ -341,56 +212,6 @@ pub(crate) fn popup(size: (f32, f32), view: View, keyboard: f32) -> Popup {
 /// A list's entries are as wide as it is, less a scrollbar's width when it scrolls.
 fn entry_width(list: Rect, content: f32) -> f32 {
     list[2] - if content > list[3] { BAR } else { 0.0 }
-}
-
-/// `Parse.parsePath`: dashes and underscores read as spaces, and each word starts with a capital.
-fn title(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    let mut start = true;
-    for c in path.chars() {
-        let c = if matches!(c, '_' | '-') { ' ' } else { c };
-        if start {
-            out.extend(c.to_uppercase());
-        } else {
-            out.push(c);
-        }
-        start = c.is_whitespace();
-    }
-    out
-}
-
-fn path_of(id: &str) -> &str {
-    id.split_once(':').map_or(id, |(_, path)| path)
-}
-
-/// The layers a group holds that this game has, by id (`EditScreen.listSelectedLayers`).
-fn selected_layers(config: &Config, group: &str) -> Vec<String> {
-    config
-        .groups
-        .get(group)
-        .map(|group| {
-            group
-                .layers
-                .keys()
-                .filter(|id| raised::layer_info(id).is_some())
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The layers of one mod that a group does not hold, by id (`EditScreen.listAvailableLayers`).
-fn available_layers(config: &Config, group: &str, namespace: &str) -> Vec<&'static str> {
-    let held = config.groups.get(group);
-    let mut ids: Vec<&'static str> = raised::LAYERS
-        .iter()
-        .chain(raised::mod_layers())
-        .filter(|layer| layer.namespace() == namespace)
-        .filter(|layer| held.is_none_or(|group| !group.layers.contains_key(layer.id)))
-        .map(|layer| layer.id)
-        .collect();
-    ids.sort_unstable();
-    ids
 }
 
 fn t(text: impl Into<String>) -> Text {
@@ -467,50 +288,6 @@ fn picked_box(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: Rect) {
     );
 }
 
-/// The glyph a position button wears: one of the sheet's nine, drawn as text is, with its shadow.
-fn glyph(batch: &mut HudBatch, atlas: &HudAtlas, at: Position, [x, y, ..]: Rect) {
-    let key = key("position");
-    let n = Position::ALL.iter().position(|p| *p == at).unwrap_or(0) as f32;
-    let src = [n * 16.0, 0.0, 16.0, 16.0];
-    let shadow = rgba(63, 63, 63, 255);
-    ui::blit_sprite_region(
-        batch,
-        atlas,
-        &key,
-        src,
-        x + 3.0,
-        y + 3.0,
-        16.0,
-        16.0,
-        shadow,
-    );
-    ui::blit_sprite_region(
-        batch,
-        atlas,
-        &key,
-        src,
-        x + 2.0,
-        y + 2.0,
-        16.0,
-        16.0,
-        u32::MAX,
-    );
-}
-
-/// A layer's icon: the mod's for the game's layers, the plain one for any other.
-fn icon_key(atlas: &HudAtlas, id: &str) -> String {
-    let own = key(&format!(
-        "layer/{}/{}",
-        raised::namespace_of(id),
-        path_of(id)
-    ));
-    if atlas.sprites.contains_key(&own) {
-        own
-    } else {
-        key("layer/default")
-    }
-}
-
 /// A label the way a widget draws its own: between `left` and `right`, sliding when it is wider.
 fn label(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, [left, right]: [f32; 2], rect: Rect) {
     let centre = left + ((right - left) / 2.0).floor();
@@ -518,8 +295,7 @@ fn label(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, [left, right]: [f32
 }
 
 /// [`label`] around the middle `centre` the mod gives it (`acceptScrolling`'s `centerX`), which is
-/// not always that of the room between `left` and `right`: beside an icon it still sits on the
-/// middle of the whole row.
+/// not always that of the room between `left` and `right`.
 fn label_around(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
@@ -544,16 +320,13 @@ fn label_around(
     );
 }
 
-/// What an empty list says, grey, in the middle of its panel.
-fn empty(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, panel: Rect, list: Rect) {
-    let y = list[1] + (list[3] / 2.0).floor() - 4.0;
-    ui::centered_text(batch, atlas, &t(text), panel[0], y, panel[2], GRAY);
-}
-
 impl RaisedScreen {
-    /// The page opened: the groups' screen, nothing picked.
+    /// The page opened: the profiles, the one in use in view.
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            reveal: true,
+            ..Self::default()
+        };
     }
 
     pub fn view(&self) -> View {
@@ -565,62 +338,8 @@ impl RaisedScreen {
         self.keyboard = covered.max(0.0);
     }
 
-    /// The group picked, if it is still there.
-    fn picked(&self, config: &Config) -> Option<&str> {
-        self.group
-            .as_deref()
-            .filter(|name| config.groups.contains_key(*name))
-    }
-
-    /// A group taken away by some other means (the file) is not picked any more, and the screens
-    /// that act on one go back to the groups.
-    fn forget(&mut self, config: &Config) {
-        if self.picked(config).is_none() {
-            self.group = None;
-            if matches!(self.view, View::Edit | View::Rename | View::Remove) {
-                self.view = View::Select;
-            }
-        }
-    }
-
-    fn namespace(&self) -> &'static str {
-        let all = raised::layer_namespaces();
-        all[self.namespace.min(all.len() - 1)]
-    }
-
-    fn lists(&self, size: (f32, f32)) -> Vec<(List, Rect)> {
-        match self.view {
-            View::Select => vec![(List::Groups, select(size).list)],
-            View::Edit => {
-                let edit = edit(size);
-                vec![
-                    (List::Selected, edit.selected),
-                    (List::Available, edit.available),
-                ]
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    fn count(&self, config: &Config, list: List) -> usize {
-        let group = self.group.as_deref().unwrap_or_default();
-        match list {
-            List::Groups => config.groups.len(),
-            List::Selected => selected_layers(config, group).len(),
-            List::Available => available_layers(config, group, self.namespace()).len(),
-        }
-    }
-
-    fn scroll_mut(&mut self, list: List) -> &mut ui::Scroll {
-        match list {
-            List::Groups => &mut self.groups,
-            List::Selected => &mut self.selected,
-            List::Available => &mut self.available,
-        }
-    }
-
-    /// A step back: a window over the groups closes, the editor goes back to the groups. False on
-    /// the groups' screen, which the page's Back leaves.
+    /// A step back: a window over the profiles closes. False on the profiles' screen, which the
+    /// page's Back leaves.
     pub fn back(&mut self, field: &mut ui::EditBox) -> bool {
         field.focused = false;
         match self.view {
@@ -634,9 +353,7 @@ impl RaisedScreen {
 
     /// The finger lifted: no scrollbar is held.
     pub fn release(&mut self) {
-        self.groups.release();
-        self.selected.release();
-        self.available.release();
+        self.profiles.release();
     }
 
     /// Whether a world is open, where the layers can be dragged on the HUD.
@@ -644,69 +361,51 @@ impl RaisedScreen {
         self.in_world = in_world;
     }
 
+    /// The list's place, on the screen that has it.
+    fn list(&self, size: (f32, f32)) -> Option<Rect> {
+        (self.view == View::Select).then(|| select(size).list)
+    }
+
     /// The mouse wheel, or a finger's drag, over the list under `cursor`.
     pub fn scroll(&mut self, config: &Config, size: (f32, f32), cursor: (f32, f32), amount: f32) {
-        for (list, rect) in self.lists(size) {
-            if !inside(rect, cursor) {
-                continue;
-            }
-            let content = self.count(config, list) as f32 * ENTRY;
-            self.scroll_mut(list)
+        if let Some(rect) = self.list(size).filter(|rect| inside(*rect, cursor)) {
+            let content = config.profile_names().len() as f32 * ENTRY;
+            self.profiles
                 .wheel(amount, WHEEL, rect[1], rect[1] + rect[3], content);
         }
     }
 
-    /// Whether `cursor` is on a button or a row of a list, which a finger moving from it
+    /// Whether `cursor` is on a button or a row of the list, which a finger moving from it
     /// scrolls past rather than presses (`OptionsUi::list_button_at`).
     pub fn button_at(&self, config: &Config, size: (f32, f32), cursor: (f32, f32)) -> bool {
-        let on_rect = |rects: &[Rect]| rects.iter().any(|rect| inside(*rect, cursor));
-        match self.view {
-            View::Select => {
-                let g = select(size);
-                on_rect(&[g.close, g.settings, g.edit, g.rename, g.add, g.remove])
-                    || self.on_row(config, size, cursor)
-            }
-            View::Edit => {
-                let g = edit(size);
-                on_rect(&[g.back, g.previous, g.next]) || self.on_row(config, size, cursor)
-            }
-            _ => false,
+        if self.view != View::Select {
+            return false;
         }
+        let g = select(size);
+        let on_button = [g.close, g.settings, g.place, g.rename, g.add, g.remove]
+            .iter()
+            .any(|rect| inside(*rect, cursor));
+        let content = config.profile_names().len() as f32 * ENTRY;
+        on_button || (inside(g.list, cursor) && cursor.0 < g.list[0] + entry_width(g.list, content))
     }
 
-    fn on_row(&self, config: &Config, size: (f32, f32), cursor: (f32, f32)) -> bool {
-        self.lists(size).into_iter().any(|(list, rect)| {
-            let content = self.count(config, list) as f32 * ENTRY;
-            inside(rect, cursor) && cursor.0 < rect[0] + entry_width(rect, content)
-        })
-    }
-
-    /// The row of a list under a press, after a press on a scrollbar has held it.
-    fn press_lists(
-        &mut self,
-        config: &Config,
-        at: (f32, f32),
-        size: (f32, f32),
-    ) -> Option<(List, usize, Rect)> {
-        let mut hit = None;
-        for (list, rect) in self.lists(size) {
-            let count = self.count(config, list);
-            let content = count as f32 * ENTRY;
-            let (top, bottom) = (rect[1], rect[1] + rect[3]);
-            let scroll = self.scroll_mut(list);
-            if scroll.press(at, rect[0] + rect[2] - BAR, top, bottom, content) {
-                return None;
-            }
-            let wide = entry_width(rect, content);
-            if hit.is_none() && inside(rect, at) && at.0 < rect[0] + wide {
-                let row = ((at.1 - top + scroll.amount) / ENTRY).floor();
-                if row >= 0.0 && (row as usize) < count {
-                    let y = top + row * ENTRY - scroll.amount;
-                    hit = Some((list, row as usize, [rect[0], y, wide, ENTRY]));
-                }
-            }
+    /// The row of the list under a press, after a press on its scrollbar has held it.
+    fn press_list(&mut self, config: &Config, at: (f32, f32), size: (f32, f32)) -> Option<usize> {
+        let rect = self.list(size)?;
+        let count = config.profile_names().len();
+        let content = count as f32 * ENTRY;
+        let (top, bottom) = (rect[1], rect[1] + rect[3]);
+        if self
+            .profiles
+            .press(at, rect[0] + rect[2] - BAR, top, bottom, content)
+        {
+            return None;
         }
-        hit
+        if !inside(rect, at) || at.0 >= rect[0] + entry_width(rect, content) {
+            return None;
+        }
+        let row = ((at.1 - top + self.profiles.amount) / ENTRY).floor();
+        (row >= 0.0 && (row as usize) < count).then_some(row as usize)
     }
 
     /// A press at `at`, or a finger moving on (`drag`), on the screen of `size`.
@@ -719,24 +418,22 @@ impl RaisedScreen {
         size: (f32, f32),
         drag: bool,
     ) -> Click {
-        self.forget(config);
         if drag {
             return self.drag(config, at, size);
         }
         match self.view {
             View::Select => self.press_select(config, field, at, size),
-            View::Edit => self.press_edit(config, at, size),
             _ => self.press_window(config, atlas, field, at, size),
         }
     }
 
-    fn drag(&mut self, config: &mut Config, at: (f32, f32), size: (f32, f32)) -> Click {
-        for (list, rect) in self.lists(size) {
-            let content = self.count(config, list) as f32 * ENTRY;
-            let scroll = self.scroll_mut(list);
-            if scroll.held() {
-                scroll.drag(at.1, rect[1], rect[1] + rect[3], content);
-            }
+    fn drag(&mut self, config: &Config, at: (f32, f32), size: (f32, f32)) -> Click {
+        if let Some(rect) = self.list(size)
+            && self.profiles.held()
+        {
+            let content = config.profile_names().len() as f32 * ENTRY;
+            self.profiles
+                .drag(at.1, rect[1], rect[1] + rect[3], content);
         }
         Click::Nothing
     }
@@ -748,14 +445,18 @@ impl RaisedScreen {
         at: (f32, f32),
         size: (f32, f32),
     ) -> Click {
-        if let Some((List::Groups, row, _)) = self.press_lists(config, at, size) {
-            if let Some(name) = config.name_at(row) {
-                self.group = Some(name);
-            }
-            return Click::Pressed;
+        if let Some(row) = self.press_list(config, at, size) {
+            // A tap on a profile takes it up: the HUD is as it left it, at once.
+            let Some(name) = config.profile_names().get(row).cloned() else {
+                return Click::Nothing;
+            };
+            return if config.use_profile(&name) {
+                Click::Changed
+            } else {
+                Click::Pressed
+            };
         }
         let g = select(size);
-        let has = self.picked(config).is_some();
         if inside(g.close, at) {
             return Click::Done;
         }
@@ -763,24 +464,23 @@ impl RaisedScreen {
             self.view = View::Settings;
             return Click::Pressed;
         }
+        if inside(g.place, at) {
+            return if self.in_world {
+                Click::Place
+            } else {
+                Click::Nothing
+            };
+        }
         if inside(g.add, at) {
             self.open_input(field, View::Add, "");
             return Click::Pressed;
         }
-        if has && inside(g.edit, at) {
-            self.view = View::Edit;
-            self.namespace = 0;
-            self.top_of_lists();
-            self.picked = None;
-            self.picked_available = None;
-            return Click::Pressed;
-        }
-        if has && inside(g.rename, at) {
-            let name = self.group.clone().unwrap_or_default();
+        if inside(g.rename, at) {
+            let name = config.profile_active().to_owned();
             self.open_input(field, View::Rename, &name);
             return Click::Pressed;
         }
-        if has && inside(g.remove, at) {
+        if inside(g.remove, at) && config.profile_names().len() > 1 {
             self.view = View::Remove;
             return Click::Pressed;
         }
@@ -792,87 +492,6 @@ impl RaisedScreen {
         field.max_length = NAME_MAX;
         field.set_value(value);
         field.focused = false;
-    }
-
-    fn press_edit(&mut self, config: &mut Config, at: (f32, f32), size: (f32, f32)) -> Click {
-        let Some(group) = self.group.clone() else {
-            return Click::Nothing;
-        };
-        if let Some((list, row, rect)) = self.press_lists(config, at, size) {
-            match list {
-                // As the mod's rows take a press: its left square moves the layer to the other
-                // list, the position button of a layer cycles its edge, and the rest of the row
-                // only picks it.
-                List::Selected => {
-                    let Some(id) = selected_layers(config, &group).get(row).cloned() else {
-                        return Click::Nothing;
-                    };
-                    let position = [rect[0] + rect[2] - GAP - ROW, rect[1] + GAP, ROW, ROW];
-                    if inside(position, at) {
-                        config.cycle_position(&group, &id, false);
-                        self.picked = Some(id);
-                        return Click::Changed;
-                    }
-                    if at.0 < rect[0] + ENTRY {
-                        config.remove_layer(&group, &id);
-                        self.picked = None;
-                        self.top_of_lists();
-                        return Click::Changed;
-                    }
-                    self.picked = Some(id);
-                    return Click::Pressed;
-                }
-                List::Available => {
-                    let ids = available_layers(config, &group, self.namespace());
-                    let Some(id) = ids.get(row) else {
-                        return Click::Nothing;
-                    };
-                    if at.0 < rect[0] + ENTRY {
-                        config.add_layer(&group, id);
-                        self.picked_available = None;
-                        self.top_of_lists();
-                        return Click::Changed;
-                    }
-                    self.picked_available = Some((*id).to_owned());
-                    return Click::Pressed;
-                }
-                List::Groups => {}
-            }
-        }
-        let g = edit(size);
-        if inside(g.place, at) {
-            return if self.in_world {
-                Click::Place
-            } else {
-                Click::Nothing
-            };
-        }
-        if inside(g.back, at) {
-            self.view = View::Select;
-            return Click::Pressed;
-        }
-        let several = raised::layer_namespaces().len() > 1;
-        for (rect, next) in [(g.previous, false), (g.next, true)] {
-            if several && inside(rect, at) {
-                let count = raised::layer_namespaces().len();
-                let now = self.namespace.min(count - 1);
-                self.namespace = if next {
-                    (now + 1) % count
-                } else {
-                    (now + count - 1) % count
-                };
-                self.available.amount = 0.0;
-                self.picked_available = None;
-                return Click::Pressed;
-            }
-        }
-        Click::Nothing
-    }
-
-    /// Both lists of the editor back at their top, as the mod's lists are after a layer moves.
-    fn top_of_lists(&mut self) {
-        self.selected.amount = 0.0;
-        self.available.amount = 0.0;
     }
 
     fn press_window(
@@ -906,9 +525,9 @@ impl RaisedScreen {
         Click::Nothing
     }
 
-    /// Whether a name can be given to a group: not blank, and not another group's.
+    /// Whether a name can be given to a profile: not blank, and not one a profile has.
     fn name_ok(&self, config: &Config, name: &str) -> bool {
-        !name.is_empty() && !config.groups.contains_key(name)
+        !name.is_empty() && !config.profile_named(name)
     }
 
     /// What the window's button does (Confirm, or the indicator's cycle button): also what Enter
@@ -917,27 +536,22 @@ impl RaisedScreen {
         let name = field.value.trim().to_owned();
         match self.view {
             View::Add if self.name_ok(config, &name) => {
-                config.add_group_named(&name);
-                self.group = Some(name);
+                config.save_profile_as(&name);
                 self.back(field);
                 self.reveal = true;
                 Click::Changed
             }
             View::Rename if self.name_ok(config, &name) => {
-                let from = self.group.clone().unwrap_or_default();
-                if config.rename_group(&from, &name) {
-                    self.group = Some(name);
-                }
+                config.rename_profile(&name);
                 self.back(field);
                 self.reveal = true;
                 Click::Changed
             }
             View::Remove => {
-                if let Some(name) = self.group.take() {
-                    config.remove_group(&name);
-                }
+                let done = config.delete_profile();
                 self.back(field);
-                Click::Changed
+                self.reveal = true;
+                if done { Click::Changed } else { Click::Pressed }
             }
             View::Settings => {
                 let how = &mut config.settings.selection_indicator;
@@ -948,33 +562,31 @@ impl RaisedScreen {
         }
     }
 
-    /// The lines of help under the window: what to do here, in plain words.
+    /// The lines of help under the window: what to do here, in plain words. The first is the one
+    /// a short screen has room for.
     fn help(&self, config: &Config, typed: &str) -> Vec<String> {
         // What the mod's tooltip on a greyed Confirm says, where there is no pointer to rest on it:
-        // a name another group has. A rename's own name is not one that is wrong, only unchanged.
-        let own = self.view == View::Rename && self.group.as_deref() == Some(typed);
-        if matches!(self.view, View::Add | View::Rename)
-            && config.groups.contains_key(typed)
-            && !own
-        {
-            return vec![format!("A group already exists under the name '{typed}'.")];
+        // a name another profile has. A rename's own name is not one that is wrong, only unchanged.
+        let own = self.view == View::Rename && config.profile_active() == typed;
+        if matches!(self.view, View::Add | View::Rename) && config.profile_named(typed) && !own {
+            return vec![format!(
+                "A profile already exists under the name '{typed}'."
+            )];
         }
         let lines: &[&str] = match self.view {
-            View::Select if self.picked(config).is_some() => {
-                &["Tap Edit to choose what this group moves."]
+            View::Select if self.in_world => &[
+                "Tap a profile to use it. What you move is kept in it.",
+                "Move On Screen: drag the hotbar, chat and the rest.",
+            ],
+            View::Select => &[
+                "Tap a profile to use it. What you move is kept in it.",
+                "Move On Screen needs a world.",
+            ],
+            View::Add => {
+                &["Tap the box, type a name, then tap Confirm. What is on screen is kept in it."]
             }
-            View::Select => &["Tap a group to pick it, or + to make a new one."],
-            View::Edit if self.in_world => &[
-                "Tap a layer's picture to move it to the other list.",
-                "Arrow: the edge it sits at. Move On Screen: drag the layers.",
-            ],
-            View::Edit => &[
-                "Tap a layer's picture to move it to the other list.",
-                "Arrow: the edge it sits at. Move On Screen needs a world.",
-            ],
-            View::Add => &["Tap the box, type a name for the new group, then tap Confirm."],
             View::Rename => &["Tap the box, type the new name, then tap Confirm."],
-            View::Remove => &["Tap Confirm to remove this group. Its layers go back."],
+            View::Remove => &["Tap Confirm to delete this profile. The next one is used."],
             View::Settings => {
                 return vec![config.settings.selection_indicator.description().to_owned()];
             }
@@ -993,12 +605,10 @@ impl RaisedScreen {
         cursor: (f32, f32),
     ) -> Option<Vec<Text>> {
         let size = (batch.width, batch.height);
-        self.forget(config);
         let (tip, window) = match self.view {
             View::Select => (self.draw_select(config, batch, atlas, cursor), None),
-            View::Edit => (self.draw_edit(config, batch, atlas, cursor), None),
             view => {
-                // The groups stay up behind a window, dimmed, and take no pointer.
+                // The profiles stay up behind a window, dimmed, and take no pointer.
                 self.draw_select(config, batch, atlas, (-1.0, -1.0));
                 batch.fill(
                     atlas,
@@ -1014,10 +624,7 @@ impl RaisedScreen {
                 )
             }
         };
-        let frame = window.unwrap_or(match self.view {
-            View::Edit => edit(size).frame,
-            _ => select(size).frame,
-        });
+        let frame = window.unwrap_or(select(size).frame);
         let typed = if matches!(self.view, View::Add | View::Rename) {
             field.value.trim()
         } else {
@@ -1051,7 +658,7 @@ impl RaisedScreen {
         }
     }
 
-    /// `SelectScreen`.
+    /// The profiles' screen: the list, and the buttons under it.
     fn draw_select(
         &mut self,
         config: &Config,
@@ -1062,7 +669,6 @@ impl RaisedScreen {
         let g = select(batch_size(batch));
         let mut tip = None;
         frame(batch, atlas, "select/background", g.frame);
-        let has = self.picked(config).is_some();
         button(batch, atlas, g.close, "\u{D7}", true, cursor);
         if button(batch, atlas, g.settings, "...", true, cursor) {
             tip = Some(vec![t("Configure settings.")]);
@@ -1071,47 +677,67 @@ impl RaisedScreen {
         label(
             batch,
             atlas,
-            "Raised Options",
+            "Profiles",
             [x + ROW + GAP, x + w - ROW - GAP],
             [x, y, w, ROW],
         );
+        let names = config.profile_names();
+        let several = names.len() > 1;
         for (rect, text, active, says) in [
-            (g.edit, "Edit", has, "Edit the selected group."),
-            (g.rename, "Rename", has, "Rename the selected group."),
-            (g.add, "+", true, "Add a new group."),
-            (g.remove, "-", has, "Remove the selected group."),
+            (
+                g.place,
+                "Move On Screen",
+                self.in_world,
+                if self.in_world {
+                    "Drag the hotbar, chat and the rest of the HUD to where you want them."
+                } else {
+                    "Needs a world: open one to drag the HUD."
+                },
+            ),
+            (g.rename, "Rename", true, "Rename the profile in use."),
+            (
+                g.add,
+                "Save As",
+                true,
+                "Save what is on screen as a new profile.",
+            ),
+            (
+                g.remove,
+                "Delete",
+                several,
+                if several {
+                    "Delete the profile in use."
+                } else {
+                    "The only profile is not deleted."
+                },
+            ),
         ] {
             if button(batch, atlas, rect, text, active, cursor) {
                 tip = Some(vec![t(says)]);
             }
         }
-        let names = config.names();
         let list = g.list;
         let content = names.len() as f32 * ENTRY;
+        let active = config.profile_active();
         if std::mem::take(&mut self.reveal)
-            && let Some(at) = names
-                .iter()
-                .position(|name| self.picked(config) == Some(name.as_str()))
+            && let Some(at) = names.iter().position(|name| name == active)
         {
             let top = at as f32 * ENTRY;
-            if top < self.groups.amount {
-                self.groups.amount = top;
-            } else if top + ENTRY > self.groups.amount + list[3] {
-                self.groups.amount = top + ENTRY - list[3];
+            if top < self.profiles.amount {
+                self.profiles.amount = top;
+            } else if top + ENTRY > self.profiles.amount + list[3] {
+                self.profiles.amount = top + ENTRY - list[3];
             }
         }
-        self.groups.clamp(list[1], list[1] + list[3], content);
-        if names.is_empty() {
-            empty(batch, atlas, "No groups", g.panel, list);
-        }
+        self.profiles.clamp(list[1], list[1] + list[3], content);
         let wide = entry_width(list, content);
         let start = batch.vertices.len();
         for (i, name) in names.iter().enumerate() {
-            let top = list[1] + i as f32 * ENTRY - self.groups.amount;
+            let top = list[1] + i as f32 * ENTRY - self.profiles.amount;
             if top + ENTRY < list[1] || top > list[1] + list[3] {
                 continue;
             }
-            if self.picked(config) == Some(name.as_str()) {
+            if name == active {
                 picked_box(batch, atlas, [list[0], top, wide, ENTRY]);
             }
             label(
@@ -1136,244 +762,12 @@ impl RaisedScreen {
             list[1],
             list[1] + list[3],
             content,
-            self.groups.amount,
+            self.profiles.amount,
         );
         tip
     }
 
-    /// `EditScreen`.
-    fn draw_edit(
-        &mut self,
-        config: &Config,
-        batch: &mut HudBatch,
-        atlas: &HudAtlas,
-        cursor: (f32, f32),
-    ) -> Option<Vec<Text>> {
-        let size = batch_size(batch);
-        let g = edit(size);
-        let group = self.group.clone().unwrap_or_default();
-        let mut tip = None;
-        frame(batch, atlas, "edit/background", g.frame);
-        button(batch, atlas, g.back, "\u{2190}", true, cursor);
-        let several = raised::layer_namespaces().len() > 1;
-        button(batch, atlas, g.previous, "<", several, cursor);
-        button(batch, atlas, g.next, ">", several, cursor);
-        label_around(
-            batch,
-            atlas,
-            &group,
-            g.left[0] + (g.left[2] / 2.0).floor(),
-            [g.left[0] + ROW + GAP, g.left[0] + g.left[2]],
-            [g.left[0], g.left[1], g.left[2], ROW],
-        );
-        let namespace = raised::namespace_name(self.namespace());
-        label(
-            batch,
-            atlas,
-            &namespace,
-            [g.right[0] + ROW + GAP, g.right[0] + g.right[2] - ROW - GAP],
-            [g.right[0], g.right[1], g.right[2], ROW],
-        );
-
-        // The two lists.
-        let selected = selected_layers(config, &group);
-        let available = available_layers(config, &group, self.namespace());
-        let selected_content = selected.len() as f32 * ENTRY;
-        let available_content = available.len() as f32 * ENTRY;
-        self.selected.clamp(
-            g.selected[1],
-            g.selected[1] + g.selected[3],
-            selected_content,
-        );
-        self.available.clamp(
-            g.available[1],
-            g.available[1] + g.available[3],
-            available_content,
-        );
-        if selected.is_empty() {
-            empty(batch, atlas, "No selected layers", g.left, g.selected);
-        }
-        if available.is_empty() {
-            empty(batch, atlas, "No available layers", g.right, g.available);
-        }
-        let start = batch.vertices.len();
-        let wide = entry_width(g.selected, selected_content);
-        for (i, id) in selected.iter().enumerate() {
-            let top = g.selected[1] + i as f32 * ENTRY - self.selected.amount;
-            if top + ENTRY < g.selected[1] || top > g.selected[1] + g.selected[3] {
-                continue;
-            }
-            let row = [g.selected[0], top, wide, ENTRY];
-            if self.picked.as_deref() == Some(id.as_str()) {
-                picked_box(batch, atlas, row);
-            }
-            let on = inside(g.selected, cursor) && inside(row, cursor);
-            ui::blit_sprite(
-                batch,
-                atlas,
-                &icon_key(atlas, id),
-                row[0] + GAP,
-                top + GAP,
-                ROW,
-                ROW,
-                u32::MAX,
-            );
-            let text = if on { id.clone() } else { title(path_of(id)) };
-            label(
-                batch,
-                atlas,
-                &text,
-                [row[0] + GAP + ROW + GAP, row[0] + wide - GAP - ROW - GAP],
-                row,
-            );
-            let at = config
-                .groups
-                .get(&group)
-                .and_then(|group| group.layers.get(id))
-                .map_or(Position::None, |layer| layer.position);
-            let position = [row[0] + wide - GAP - ROW, top + GAP, ROW, ROW];
-            let hover = inside(g.selected, cursor) && inside(position, cursor);
-            ui::button(
-                batch,
-                atlas,
-                position[0],
-                position[1],
-                ROW,
-                ROW,
-                &Text::empty(),
-                true,
-                hover,
-            );
-            glyph(batch, atlas, at, position);
-            if on {
-                let near = cursor.0 - row[0] < ENTRY;
-                let arrow = if near {
-                    "layer_list/unselect_highlighted"
-                } else {
-                    "layer_list/unselect"
-                };
-                ui::blit_sprite(
-                    batch,
-                    atlas,
-                    &key(arrow),
-                    row[0],
-                    top,
-                    ENTRY,
-                    ENTRY,
-                    u32::MAX,
-                );
-            }
-            if hover {
-                tip = Some(vec![t(format!("Position: {}", at.name()))]);
-            }
-        }
-        batch.clip_since(
-            start,
-            g.selected[0],
-            g.selected[1],
-            g.selected[0] + g.selected[2],
-            g.selected[1] + g.selected[3],
-        );
-        let start = batch.vertices.len();
-        let wide = entry_width(g.available, available_content);
-        for (i, id) in available.iter().enumerate() {
-            let top = g.available[1] + i as f32 * ENTRY - self.available.amount;
-            if top + ENTRY < g.available[1] || top > g.available[1] + g.available[3] {
-                continue;
-            }
-            let row = [g.available[0], top, wide, ENTRY];
-            if self.picked_available.as_deref() == Some(*id) {
-                picked_box(batch, atlas, row);
-            }
-            let on = inside(g.available, cursor) && inside(row, cursor);
-            ui::blit_sprite(
-                batch,
-                atlas,
-                &icon_key(atlas, id),
-                row[0] + GAP,
-                top + GAP,
-                ROW,
-                ROW,
-                u32::MAX,
-            );
-            let text = if on {
-                (*id).to_owned()
-            } else {
-                title(path_of(id))
-            };
-            label_around(
-                batch,
-                atlas,
-                &text,
-                row[0] + (wide / 2.0).floor(),
-                [row[0] + GAP + ROW + GAP, row[0] + wide - GAP],
-                row,
-            );
-            if on {
-                let near = cursor.0 - row[0] < ENTRY;
-                let arrow = if near {
-                    "layer_list/select_highlighted"
-                } else {
-                    "layer_list/select"
-                };
-                ui::blit_sprite(
-                    batch,
-                    atlas,
-                    &key(arrow),
-                    row[0],
-                    top,
-                    ENTRY,
-                    ENTRY,
-                    u32::MAX,
-                );
-            }
-        }
-        batch.clip_since(
-            start,
-            g.available[0],
-            g.available[1],
-            g.available[0] + g.available[2],
-            g.available[1] + g.available[3],
-        );
-        for (list, content, amount) in [
-            (g.selected, selected_content, self.selected.amount),
-            (g.available, available_content, self.available.amount),
-        ] {
-            ui::scrollbar(
-                batch,
-                atlas,
-                list[0] + list[2] - BAR,
-                list[1],
-                list[1] + list[3],
-                content,
-                amount,
-            );
-        }
-
-        // Where the mod has its two sliders: the layers are dragged on the screen instead, over the
-        // HUD, so a phone's finger can put them where they are wanted.
-        let hover = button(
-            batch,
-            atlas,
-            g.place,
-            "Move On Screen",
-            self.in_world,
-            cursor,
-        );
-        if hover {
-            tip = Some(vec![
-                t("Move On Screen"),
-                t(if self.in_world {
-                    "Drag the layers where you want them, on the HUD."
-                } else {
-                    "Open a world first: the layers are dragged on its HUD."
-                }),
-            ]);
-        }
-        tip
-    }
-
-    /// `SettingsScreen`, `AddScreen`, `RenameScreen` and `RemoveScreen`: `AbstractPopupScreen`.
+    /// The settings, and the windows that save, rename and delete a profile: `AbstractPopupScreen`.
     fn draw_window(
         &mut self,
         config: &Config,
@@ -1387,9 +781,9 @@ impl RaisedScreen {
         frame(batch, atlas, "popup/background", p.frame);
         button(batch, atlas, p.close, "\u{D7}", true, cursor);
         let heading = match self.view {
-            View::Add => "Add Group",
-            View::Rename => "Rename Group",
-            View::Remove => "Remove Group",
+            View::Add => "Save Profile",
+            View::Rename => "Rename Profile",
+            View::Remove => "Delete Profile",
             _ => "Settings",
         };
         let [x, y, w, _] = p.panel;
@@ -1417,15 +811,15 @@ impl RaisedScreen {
                 field.y = p.input[1];
                 field.width = p.input[2];
                 field.height = p.input[3];
-                field.message = "Enter Group Name".into();
-                field.suggestion = field.value.is_empty().then(|| "Enter Group Name".into());
+                field.message = "Enter Profile Name".into();
+                field.suggestion = field.value.is_empty().then(|| "Enter Profile Name".into());
                 field.draw(batch, atlas, None);
                 let name = field.value.trim();
-                let exists = config.groups.contains_key(name);
+                let exists = config.profile_named(name);
                 let ok = self.name_ok(config, name);
                 if button(batch, atlas, p.main, "Confirm", ok, cursor) && exists {
                     tip = Some(vec![t(format!(
-                        "A group already exists under the name '{name}'."
+                        "A profile already exists under the name '{name}'."
                     ))]);
                 }
             }
@@ -1441,7 +835,7 @@ fn batch_size(batch: &HudBatch) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::raised::{ACTION_BAR, CHAT, HOTBAR, Position, SelectionIndicator};
+    use crate::raised::{HOTBAR, SelectionIndicator};
 
     /// A phone's screen in landscape at a GUI scale of 4: 2400 by 1080 pixels.
     const WINDOW: [u32; 2] = [2400, 1080];
@@ -1490,6 +884,17 @@ mod tests {
             release
         }
 
+        /// The row `n` of the profiles' list, as it is drawn with the list `scroll` pixels down.
+        fn row(n: usize, scroll: f32) -> Rect {
+            let list = select(SIZE).list;
+            [
+                list[0],
+                list[1] + n as f32 * ENTRY - scroll,
+                list[2] - BAR,
+                ENTRY,
+            ]
+        }
+
         fn draw(&mut self, cursor: (f32, f32)) -> HudBatch {
             let mut batch = HudBatch::scratch(WINDOW);
             self.screen.draw(
@@ -1509,19 +914,12 @@ mod tests {
         // Centred: 427 / 2 = 213, less half of 164.
         assert_eq!(g.frame, [131.0, 0.0, 164.0, 240.0]);
         assert_eq!(g.panel, [138.0, 7.0, 150.0, 226.0]);
-        assert_eq!(g.list, [139.0, 30.0, 148.0, 180.0]);
-        assert_eq!(g.edit, [138.0, 213.0, 52.0, 20.0]);
-        assert_eq!(g.rename, [192.0, 213.0, 52.0, 20.0]);
-        assert_eq!(g.add, [246.0, 213.0, 20.0, 20.0]);
-        assert_eq!(g.remove, [268.0, 213.0, 20.0, 20.0]);
+        assert_eq!(g.list, [139.0, 30.0, 148.0, 158.0]);
+        assert_eq!(g.place, [138.0, 191.0, 150.0, 20.0]);
+        assert_eq!(g.rename, [138.0, 213.0, 48.0, 20.0]);
+        assert_eq!(g.add, [188.0, 213.0, 48.0, 20.0]);
+        assert_eq!(g.remove, [238.0, 213.0, 50.0, 20.0]);
         assert_eq!(g.settings, [268.0, 7.0, 20.0, 20.0]);
-        let g = edit((427.0, 240.0));
-        assert_eq!(g.frame, [53.0, 0.0, 320.0, 240.0]);
-        assert_eq!(g.left, [60.0, 7.0, 150.0, 226.0]);
-        assert_eq!(g.right, [216.0, 7.0, 150.0, 226.0]);
-        assert_eq!(g.selected, [61.0, 30.0, 148.0, 180.0]);
-        assert_eq!(g.available, [217.0, 30.0, 148.0, 180.0]);
-        assert_eq!(g.place, [60.0, 213.0, 306.0, 20.0]);
         let g = popup((427.0, 240.0), View::Add, 0.0);
         assert_eq!(g.input, [138.0, 121.0, 100.0, 20.0]);
         assert_eq!(g.main, [240.0, 121.0, 48.0, 20.0]);
@@ -1548,7 +946,7 @@ mod tests {
         assert_eq!((f.field.x, f.field.y), (new.input[0], new.input[1]));
         f.field.insert_text("Up");
         assert_eq!(f.press(new.main), Click::Changed);
-        assert_eq!(f.config.names(), ["Default", "Up"]);
+        assert_eq!(f.config.profile_names(), ["Default", "Up"]);
     }
 
     #[test]
@@ -1573,33 +971,39 @@ mod tests {
         for (name, _) in SPRITES {
             assert!(atlas.sprites.contains_key(&key(name)), "{name}");
         }
-        for layer in raised::LAYERS.iter() {
-            let icon = icon_key(&atlas, layer.id);
-            assert_ne!(icon, key("layer/default"), "{} has its own icon", layer.id);
-        }
-        assert_eq!(icon_key(&atlas, "compass:bar"), key("layer/default"));
     }
 
+    /// A tap on a profile takes it up: the HUD is as it left it, at once, and the config is saved.
     #[test]
-    fn names_are_the_mods_names() {
-        assert_eq!(title("action_bar"), "Action Bar");
-        assert_eq!(title("chat-input"), "Chat Input");
-        assert_eq!(title("bossbar"), "Bossbar");
-        assert_eq!(path_of("compass:bar"), "bar");
-        assert_eq!(path_of("hotbar"), "hotbar");
+    fn a_tap_on_a_profile_takes_it_up_at_once() {
+        let mut f = Fixture::new();
+        assert!(f.config.save_profile_as("Wide"));
+        f.config = f.config.placed(HOTBAR, [0, -30]);
+        assert_eq!(f.config.shift(HOTBAR), [0, -32]);
+        // "Default" is listed first, "Wide" is the one in use.
+        assert_eq!(f.press(Fixture::row(0, 0.0)), Click::Changed);
+        assert_eq!(f.config.profile_active(), "Default");
+        assert_eq!(f.config.shift(HOTBAR), [0, -2]);
+        // The one in use is not taken again.
+        assert_eq!(f.press(Fixture::row(0, 0.0)), Click::Pressed);
+        assert_eq!(f.press(Fixture::row(1, 0.0)), Click::Changed);
+        assert_eq!(f.config.profile_active(), "Wide");
+        assert_eq!(f.config.shift(HOTBAR), [0, -32]);
+        // Under the last row there is nothing.
+        assert_eq!(f.press(Fixture::row(2, 0.0)), Click::Nothing);
+        assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
     }
 
-    /// The groups' screen: pick a group to open Edit, Rename and Remove, add one by name.
+    /// Save As makes a profile of what is on screen, Rename renames the one in use, and Delete
+    /// asks first and takes the next one up.
     #[test]
-    fn the_groups_screen_adds_renames_and_removes_by_name() {
+    fn the_profiles_screen_saves_renames_and_deletes_by_name() {
         let mut f = Fixture::new();
         let g = select(SIZE);
-        // Nothing is picked: the three buttons wait.
-        for rect in [g.edit, g.rename, g.remove] {
-            assert_eq!(f.press(rect), Click::Nothing);
-            assert_eq!(f.screen.view(), View::Select);
-        }
-        // Add: the window, a name, Confirm.
+        // The only profile is not deleted.
+        assert_eq!(f.press(g.remove), Click::Nothing);
+        assert_eq!(f.screen.view(), View::Select);
+        // Save As: the window, a name, Confirm.
         assert_eq!(f.press(g.add), Click::Pressed);
         assert_eq!(f.screen.view(), View::Add);
         let p = popup(SIZE, View::Add, 0.0);
@@ -1609,16 +1013,20 @@ mod tests {
         f.field.insert_text("Mine");
         assert_eq!(f.press(p.main), Click::Changed);
         assert_eq!(f.screen.view(), View::Select);
-        assert_eq!(f.config.names(), ["Default", "Mine"]);
+        assert_eq!(f.config.profile_names(), ["Default", "Mine"]);
+        assert_eq!(f.config.profile_active(), "Mine");
         assert!(!f.field.focused, "the box lets go when the window closes");
-        // The new group is picked: Rename opens with its name in the box.
-        let g = select(SIZE);
+        // Rename opens with the name of the one in use in the box.
         assert_eq!(f.press(g.rename), Click::Pressed);
         assert_eq!(f.field.value, "Mine");
         let p = popup(SIZE, View::Rename, 0.0);
         assert_eq!(f.press(p.main), Click::Nothing, "its own name is taken");
         f.field.set_value("Default");
-        assert_eq!(f.press(p.main), Click::Nothing, "another group's is taken");
+        assert_eq!(
+            f.press(p.main),
+            Click::Nothing,
+            "another profile's is taken"
+        );
         f.field.set_value("  ");
         assert_eq!(f.press(p.main), Click::Nothing, "blank is refused");
         f.field.set_value("Zed");
@@ -1626,181 +1034,73 @@ mod tests {
             f.screen.confirm(&mut f.config, &mut f.field),
             Click::Changed
         );
-        assert_eq!(f.config.names(), ["Default", "Zed"]);
-        assert!(f.config.groups["Zed"].layers.is_empty());
-        // Remove asks first, and a group taken away takes its layers' offsets with it.
-        let g = select(SIZE);
+        assert_eq!(f.config.profile_names(), ["Default", "Zed"]);
+        assert_eq!(f.config.profile_active(), "Zed");
+        // Delete asks first: closing the window keeps the profile.
         assert_eq!(f.press(g.remove), Click::Pressed);
         assert_eq!(f.screen.view(), View::Remove);
         assert!(f.screen.back(&mut f.field));
-        assert_eq!(f.config.names(), ["Default", "Zed"], "closing keeps it");
+        assert_eq!(
+            f.config.profile_names(),
+            ["Default", "Zed"],
+            "closing keeps it"
+        );
         assert_eq!(f.press(g.remove), Click::Pressed);
         assert_eq!(f.press(popup(SIZE, View::Remove, 0.0).main), Click::Changed);
-        assert_eq!(f.config.names(), ["Default"]);
-        assert_eq!(f.press(g.edit), Click::Nothing, "nothing is picked now");
+        assert_eq!(f.config.profile_names(), ["Default"]);
+        assert_eq!(f.config.profile_active(), "Default");
+        assert_eq!(f.press(g.remove), Click::Nothing, "the only one is kept");
         // The cross leaves the page.
         assert_eq!(f.press(g.close), Click::Done);
     }
 
-    /// The groups' list picks a group by a tap, and scrolls when there are more than it shows.
+    /// The list scrolls when there are more profiles than it shows, and a tap reads the row it is on.
     #[test]
-    fn the_groups_list_picks_and_scrolls() {
+    fn the_list_scrolls_and_a_tap_reads_the_row_it_is_on() {
         let mut f = Fixture::new();
         for n in 0..12 {
-            f.config.add_group_named(&format!("G{n:02}"));
+            assert!(f.config.save_profile_as(&format!("P{n:02}")));
         }
         let g = select(SIZE);
-        let row = |n: usize, scroll: f32| {
-            [
-                g.list[0],
-                g.list[1] + n as f32 * ENTRY - scroll,
-                g.list[2] - BAR,
-                ENTRY,
-            ]
-        };
-        // "Default" sorts first: the 13 groups are 312 pixels in a list of 180.
-        assert_eq!(f.press(row(1, 0.0)), Click::Pressed);
-        assert_eq!(f.screen.picked(&f.config), Some("G00"));
+        // "Default" sorts first; "P11" is the one in use, last of 13 rows: 312 pixels in a list
+        // of 158.
+        assert_eq!(f.press(Fixture::row(1, 0.0)), Click::Changed);
+        assert_eq!(f.config.profile_active(), "P00");
         f.screen.scroll(&f.config, SIZE, centre(g.list), -3.0);
-        assert_eq!(f.screen.groups.amount, 54.0);
+        assert_eq!(f.screen.profiles.amount, 54.0);
         f.screen.scroll(&f.config, SIZE, centre(g.list), -30.0);
         assert_eq!(
-            f.screen.groups.amount,
-            312.0 - 180.0,
+            f.screen.profiles.amount,
+            312.0 - 158.0,
             "to the end and no further"
         );
-        let last = row(12, 132.0);
-        assert_eq!(f.press(last), Click::Pressed);
-        assert_eq!(f.screen.picked(&f.config), Some("G11"));
-        // Draws with the list scrolled, a group picked and nothing over it.
-        assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
+        assert_eq!(f.press(Fixture::row(12, 154.0)), Click::Changed);
+        assert_eq!(f.config.profile_active(), "P11");
+        // Opening the page brings the one in use into view.
+        f.screen.reset();
+        let _ = f.draw((-1.0, -1.0));
+        assert_eq!(f.screen.profiles.amount, 312.0 - 158.0);
+        // Fingers on the list scroll past the rows rather than press them.
+        assert!(
+            f.screen
+                .button_at(&f.config, SIZE, centre(Fixture::row(0, 0.0)))
+        );
+        assert!(!f.screen.button_at(&f.config, SIZE, (0.0, 0.0)));
     }
 
-    /// The editor: layers move by a tap on their row, their position by the arrow button, and
-    /// Move On Screen (where the mod has its sliders) opens the drag editor over a world.
+    /// Move On Screen opens the drag editor over a world, and does nothing without one.
     #[test]
-    fn the_editor_moves_layers_positions_and_offsets() {
+    fn move_on_screen_asks_for_the_drag_editor_only_with_a_world() {
         let mut f = Fixture::new();
         let g = select(SIZE);
-        f.press([g.list[0], g.list[1], g.list[2] - BAR, ENTRY]);
-        assert_eq!(f.press(g.edit), Click::Pressed);
-        assert_eq!(f.screen.view(), View::Edit);
-        let g = edit(SIZE);
-        let selected_row = |n: usize| {
-            [
-                g.selected[0],
-                g.selected[1] + n as f32 * ENTRY,
-                148.0,
-                ENTRY,
-            ]
-        };
-        // The default group holds the action bar and the hotbar, in the id's order.
-        assert_eq!(selected_layers(&f.config, "Default"), [ACTION_BAR, HOTBAR]);
-        // The game's own layers are the first mod's list; chat is free, the hotbar is not.
-        assert_eq!(f.screen.namespace(), "minecraft");
-        let free = available_layers(&f.config, "Default", "minecraft");
-        assert!(free.contains(&CHAT) && !free.contains(&HOTBAR));
-        assert_eq!(free[0], "minecraft:bossbar");
-        // A tap on the rest of a layer's row only picks it, as in the mod. Its left square moves it
-        // to the other list: a free layer goes in the group, at its position, a held one comes
-        // out, and both lists are back at their top.
-        let chat = free.iter().position(|id| *id == CHAT).unwrap();
-        let row = [
-            g.available[0],
-            g.available[1] + chat as f32 * ENTRY,
-            142.0,
-            ENTRY,
-        ];
-        assert_eq!(f.press(row), Click::Pressed);
-        assert_eq!(f.screen.picked_available.as_deref(), Some(CHAT));
-        assert!(!f.config.groups["Default"].layers.contains_key(CHAT));
-        f.screen.selected.amount = 7.0;
-        f.screen.available.amount = 7.0;
-        assert_eq!(f.press([row[0], row[1], ENTRY, ENTRY]), Click::Changed);
-        assert_eq!(
-            (f.screen.selected.amount, f.screen.available.amount),
-            (0.0, 0.0)
-        );
-        assert_eq!(f.screen.picked_available, None);
-        assert_eq!(
-            f.config.groups["Default"].layers[CHAT].position,
-            Position::BottomLeft
-        );
-        assert_eq!(
-            selected_layers(&f.config, "Default"),
-            [ACTION_BAR, CHAT, HOTBAR]
-        );
-        // The arrow button (the row's right end) cycles the hotbar's position, and the row lights.
-        let hotbar = selected_row(2);
-        let arrow = [hotbar[0] + hotbar[2] - GAP - ROW, hotbar[1] + GAP, ROW, ROW];
-        assert_eq!(f.press(arrow), Click::Changed);
-        assert_eq!(
-            f.config.groups["Default"].layers[HOTBAR].position,
-            Position::Bottom.cycle(false)
-        );
-        assert_eq!(f.screen.picked.as_deref(), Some(HOTBAR));
-        f.config.set_position("Default", HOTBAR, Position::Bottom);
-        // The rest of a held layer's row only picks it; its left square takes it out.
-        assert_eq!(f.press(selected_row(1)), Click::Pressed);
-        assert!(f.config.groups["Default"].layers.contains_key(CHAT));
-        assert_eq!(f.screen.picked.as_deref(), Some(CHAT));
-        let held = selected_row(1);
-        assert_eq!(f.press([held[0], held[1], ENTRY, ENTRY]), Click::Changed);
-        assert!(!f.config.groups["Default"].layers.contains_key(CHAT));
-        assert_eq!(f.screen.picked, None);
-        // Move On Screen is where the mod has its sliders: with a world open it asks the game for
-        // the drag editor, and without one it does nothing.
         assert_eq!(f.press(g.place), Click::Nothing, "no world");
         f.screen.set_world(true);
         assert_eq!(f.press(g.place), Click::Place);
-        // Back to the groups.
-        assert_eq!(f.press(g.back), Click::Pressed);
-        assert_eq!(f.screen.view(), View::Select);
-        // And drawn, as the mod's labels have it.
-        f.press(select(SIZE).edit);
-        assert_eq!(f.screen.view(), View::Edit);
         assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
-    }
-
-    /// Previous and Next walk the mods that register layers, round in both directions.
-    #[test]
-    fn the_editor_lists_each_mods_layers_apart() {
-        let mut f = Fixture::new();
-        raised::register_mod_layers(["compass:bar", "compass:shadow", "armor_status:armor"]);
-        let g = select(SIZE);
-        f.press([g.list[0], g.list[1], g.list[2] - BAR, ENTRY]);
-        f.press(g.edit);
-        let g = edit(SIZE);
-        assert_eq!(f.screen.namespace(), "minecraft");
-        assert_eq!(f.press(g.next), Click::Pressed);
-        assert_eq!(f.screen.namespace(), "armor_status");
-        assert_eq!(
-            available_layers(&f.config, "Default", "armor_status"),
-            ["armor_status:armor"]
-        );
-        assert_eq!(f.press(g.next), Click::Pressed);
-        assert_eq!(f.screen.namespace(), "compass");
-        assert_eq!(f.press(g.next), Click::Pressed);
-        assert_eq!(f.screen.namespace(), "minecraft", "round to the first");
-        assert_eq!(f.press(g.previous), Click::Pressed);
-        assert_eq!(f.screen.namespace(), "compass", "and back to the last");
-        // A mod's layer goes in at none, as the mod's registry puts it.
-        let square = [g.available[0], g.available[1], ENTRY, ENTRY];
-        assert_eq!(f.press(square), Click::Changed);
-        assert_eq!(
-            f.config.groups["Default"].layers["compass:bar"].position,
-            Position::None
-        );
-        assert!(f.config.holds("compass:bar"));
-        assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
-        // The editor opens on the game's own layers each time, as the mod's new screen does.
-        assert_eq!(f.press(g.back), Click::Pressed);
-        assert_eq!(f.press(select(SIZE).edit), Click::Pressed);
-        assert_eq!(f.screen.namespace(), "minecraft");
     }
 
     /// The settings window cycles the selection indicator; the page's Back steps out of each
-    /// window and screen before it leaves.
+    /// window before it leaves.
     #[test]
     fn the_settings_window_cycles_and_back_steps_out() {
         let mut f = Fixture::new();
@@ -1819,21 +1119,27 @@ mod tests {
         assert_eq!(f.screen.view(), View::Select);
         assert!(
             !f.screen.back(&mut f.field),
-            "the groups' screen is left by the page"
+            "the profiles' screen is left by the page"
         );
     }
 
+    /// Each window draws, over the profiles dimmed.
     #[test]
-    fn a_group_taken_from_under_the_screen_is_forgotten() {
+    fn every_window_draws() {
         let mut f = Fixture::new();
+        assert!(f.config.save_profile_as("Other"));
         let g = select(SIZE);
-        f.press([g.list[0], g.list[1], g.list[2] - BAR, ENTRY]);
-        f.press(g.edit);
-        f.config.groups.clear();
-        let g = edit(SIZE);
-        f.screen.set_world(true);
-        assert_eq!(f.press(g.place), Click::Nothing);
-        assert_eq!(f.screen.view(), View::Select);
-        assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
+        let profiles = f.draw((-1.0, -1.0)).vertices.len();
+        assert!(profiles > 0);
+        for rect in [g.settings, g.add, g.rename, g.remove] {
+            assert_eq!(f.press(rect), Click::Pressed);
+            assert_ne!(f.screen.view(), View::Select);
+            assert!(
+                f.draw((-1.0, -1.0)).vertices.len() > profiles,
+                "{:?}",
+                f.screen.view()
+            );
+            assert!(f.screen.back(&mut f.field));
+        }
     }
 }

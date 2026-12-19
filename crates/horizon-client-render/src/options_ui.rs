@@ -2278,8 +2278,8 @@ pub(crate) enum Act {
     DeleteGpuDriver(String),
     ImportGpuDriver,
     RestartGame,
-    /// Raised's groups and layers as the mod has them when it is first installed (the Touch
-    /// page's Reset; the mod's own screens have none).
+    /// Raised as the mod has it when it is first installed, with one profile (the Touch page's
+    /// Reset; the mod's own screens have none).
     RaisedReset,
     /// The Touch page's Move On Screen: Raised's editor over the game (`Event::RaisedPlace`).
     RaisedPlace,
@@ -2582,11 +2582,11 @@ pub struct OptionsUi {
     pub(crate) settings_search: ui::EditBox,
     /// What the custom button on its page sends.
     custom_send: ui::EditBox,
-    /// Raised's screens (`raised_screen`): the groups, the editor, the settings and the windows.
+    /// Raised's profiles (`raised_screen`): the list, the settings and the windows over it.
     raised: crate::raised_screen::RaisedScreen,
-    /// The box of Raised's Add and Rename windows, where a group's name is typed.
+    /// The box of Raised's Save As and Rename windows, where a profile's name is typed.
     raised_name: ui::EditBox,
-    /// Reset Raised was tapped once and asks for a second tap: it wipes the player's groups.
+    /// Reset Raised was tapped once and asks for a second tap: it wipes the player's profiles.
     raised_reset_armed: bool,
     /// The custom button on its page came from the touch editor's Add, and goes back there.
     back_to_editor: bool,
@@ -3442,7 +3442,7 @@ fn pairs(opts: &[Opt]) -> Vec<Row> {
 /// (`OptionsUi::focused_text`).
 pub struct FocusedText {
     /// Which field: 0 the language search, 1 the settings search, 2 the pack search, 3 Skin
-    /// Customization's name, 4 a custom button's text, 5 the name of a Raised group.
+    /// Customization's name, 4 a custom button's text, 5 the name of a Raised profile.
     pub index: usize,
     /// It searches a list.
     pub search: bool,
@@ -4014,7 +4014,7 @@ impl OptionsUi {
                     .as_ref()
                     .is_some_and(|p| p.search_focused()),
                 Page::ControllerRadialName => self.radial_name_typing(),
-                // Raised's Add and Rename windows: the box a group's name is typed in.
+                // Raised's Save As and Rename windows: the box a profile's name is typed in.
                 Page::Raised => self.raised_name.focused,
                 _ => match self.shell() {
                     Some(shell) => shell.typing(),
@@ -5037,7 +5037,7 @@ impl OptionsUi {
                         0.,
                         0.,
                         150.,
-                        Text::literal("Raised Groups..."),
+                        Text::literal("Profiles..."),
                         Act::Push(Page::Raised),
                     )),
                 ));
@@ -5057,8 +5057,9 @@ impl OptionsUi {
                 ));
                 rows.push(Row::Body(
                     "Move On Screen: drag the hotbar, chat and the rest of the HUD to where you \
-                     want them (in a world). Raised Groups: the Raised mod's own screens. Reset \
-                     puts everything back as the mod has it; it asks for a second tap first."
+                     want them (in a world). Profiles: layouts you saved by name; tap one to use \
+                     it, and what you move is kept in it. Reset puts everything back as the mod \
+                     has it, with one profile; it asks for a second tap first."
                         .into(),
                     false,
                 ));
@@ -5401,7 +5402,7 @@ impl OptionsUi {
     }
     /// Raised as the mod has it when it is first installed.
     fn raised_reset(&mut self, s: &mut Settings) -> Vec<Event> {
-        // It wipes the player's groups, and nothing brings them back: the first tap only asks.
+        // It wipes the player's profiles, and nothing brings them back: the first tap only asks.
         if !std::mem::replace(&mut self.raised_reset_armed, true) {
             return vec![Event::ButtonClick];
         }
@@ -6628,7 +6629,7 @@ impl OptionsUi {
             self.scroll = 0.0;
             return events;
         }
-        // Raised's screens go back one: a window to the groups, the editor to the groups.
+        // Raised's windows go back to the profiles.
         if self.page() == Page::Raised && self.raised.back(&mut self.raised_name) {
             return events;
         }
@@ -12159,12 +12160,12 @@ mod tests {
         assert!(s.extras.music_off.is_empty());
     }
 
-    /// Raised's page is the mod's own screens: Add opens its window, the name goes in the box and
-    /// Enter confirms; Back steps out of each screen before it leaves the page; a slider's click
-    /// sounds when the finger lifts; the Touch page's Reset puts the mod's groups back.
+    /// Raised's page is the profiles' screen: Save As opens its window, the name goes in the box and
+    /// Enter confirms; a tap on a profile takes it up; Back steps out of each window before it leaves
+    /// the page; the Touch page's Reset puts the mod's layout back, with one profile.
     #[test]
-    fn the_raised_page_is_the_mods_screens_and_back_steps_out_of_each() {
-        use crate::raised_screen::{View, edit, popup, select};
+    fn the_raised_page_is_the_profiles_and_back_steps_out_of_each_window() {
+        use crate::raised_screen::{View, popup, select};
         use winit::keyboard::KeyCode;
         let atlas = atlas();
         let framebuffer = [2400, 1080];
@@ -12180,7 +12181,7 @@ mod tests {
             ui.release();
             events
         };
-        // Add: its window, a name in the box, Enter.
+        // Save As: its window, a name in the box, Enter.
         assert_eq!(tap(&mut ui, &mut s, select(size).add), [Event::ButtonClick]);
         assert_eq!(ui.raised.view(), View::Add);
         assert!(
@@ -12199,33 +12200,37 @@ mod tests {
         ui.type_text(&atlas, "Mine");
         let events = ui.key(&mut s, &atlas, KeyCode::Enter, None);
         assert!(events.contains(&Event::Changed));
-        assert_eq!(s.raised.names(), ["Default", "Mine"]);
+        assert_eq!(s.raised.profile_names(), ["Default", "Mine"]);
+        assert_eq!(s.raised.profile_active(), "Mine");
         assert_eq!(ui.raised.view(), View::Select);
         assert!(!ui.text_focused());
-        // The new group is picked: Edit opens its editor, and Escape goes back to the groups.
-        tap(&mut ui, &mut s, select(size).edit);
-        assert_eq!(ui.raised.view(), View::Edit);
+        // A tap on a profile takes it up, and tells the game the config changed.
+        let list = select(size).list;
+        let events = tap(&mut ui, &mut s, [list[0], list[1], list[2] - 6.0, 24.0]);
+        assert_eq!(events, [Event::ButtonClick, Event::Changed]);
+        assert_eq!(s.raised.profile_active(), "Default");
+        // Escape on a window goes back to the profiles, and does not leave the page.
+        tap(&mut ui, &mut s, select(size).rename);
+        assert_eq!(ui.raised.view(), View::Rename);
         assert!(ui.key(&mut s, &atlas, KeyCode::Escape, None).is_empty());
         assert_eq!(ui.raised.view(), View::Select);
         assert_eq!(
             ui.page(),
             Page::Raised,
-            "Back left the editor, not the page"
+            "Back left the window, not the page"
         );
-        // Move On Screen, where the mod has its sliders, asks the game for the drag editor, and only
-        // with a world open.
-        tap(&mut ui, &mut s, select(size).edit);
-        let place = edit(size).place;
-        let (x, y) = (place[0] + place[2] / 2.0, place[1] + place[3] / 2.0);
+        // Move On Screen asks the game for the drag editor, and only with a world open.
+        let place = select(size).place;
+        let (x, y) = centre(place);
         let events = ui.click(&mut s, &atlas, x, y, size, framebuffer, false, false);
         assert!(events.is_empty(), "no world: {events:?}");
         ui.in_world = true;
         let events = ui.click(&mut s, &atlas, x, y, size, framebuffer, false, false);
         assert_eq!(events, [Event::ButtonClick, Event::RaisedPlace]);
         assert!(!ui.list_slider_at(&s, size, centre(place)));
-        assert!(ui.list_button_at(&s, size, centre(edit(size).back)));
+        assert!(ui.list_button_at(&s, size, centre(place)));
         assert_eq!(ui.release(), []);
-        // The page draws, in each of its screens.
+        // The page draws, and again with a window over it.
         let draw = |ui: &mut OptionsUi, s: &Settings| {
             let scale = crate::hud::GuiScale {
                 requested: 0,
@@ -12236,17 +12241,13 @@ mod tests {
             ui.draw_test_frame(s, NONE, &mut batch, &atlas, away, &mut |_, _| {});
             batch.vertices.len()
         };
-        let editor = draw(&mut ui, &s);
-        assert!(editor > 0);
-        assert!(ui.back(&mut s).is_empty());
-        assert_eq!(ui.raised.view(), View::Select);
-        let groups = draw(&mut ui, &s);
-        assert!(groups > 0);
+        let profiles = draw(&mut ui, &s);
+        assert!(profiles > 0);
         tap(&mut ui, &mut s, select(size).settings);
         assert_eq!(ui.raised.view(), View::Settings);
         assert!(
-            draw(&mut ui, &s) > groups,
-            "the groups, dimmed, under a window"
+            draw(&mut ui, &s) > profiles,
+            "the profiles, dimmed, under a window"
         );
         assert!(ui.back(&mut s).is_empty());
         assert_eq!(ui.raised.view(), View::Select);
@@ -12256,7 +12257,7 @@ mod tests {
             [Event::ButtonClick]
         );
         assert_ne!(ui.page(), Page::Raised);
-        // Reset is on the Touch page, and puts the groups back as the mod has them.
+        // Reset is on the Touch page, and puts Raised back as the mod has it.
         ui.show(Page::Touch);
         let (widgets, ..) = ui.layout(&s, 427.0, 4000.0);
         let reset = widgets
@@ -12272,25 +12273,26 @@ mod tests {
             })
             .expect("a Reset button");
         let (x, y) = (reset.x + reset.w / 2.0, reset.y + reset.h / 2.0);
-        s.raised.add_group_named("Keep");
         let kept = s.raised.clone();
+        assert_eq!(kept.profile_names(), ["Default", "Mine"]);
         let tap_reset = |ui: &mut OptionsUi, s: &mut Settings| {
             ui.click(s, &atlas, x, y, (427.0, 4000.0), [854, 480], false, false)
         };
-        // It wipes the groups: the first tap only asks, the second does it.
+        // It wipes the profiles: the first tap only asks, the second does it.
         let events = tap_reset(&mut ui, &mut s);
         assert!(!events.contains(&Event::Changed));
         assert_eq!(s.raised, kept, "nothing is lost on the first tap");
         let events = tap_reset(&mut ui, &mut s);
         assert!(events.contains(&Event::Changed));
         assert_eq!(s.raised, crate::raised::Config::default());
+        assert_eq!(s.raised.profile_names(), ["Default"]);
         // Leaving the page and coming back asks again.
-        s.raised.add_group_named("Keep");
+        s.raised.save_profile_as("Keep");
         let _ = tap_reset(&mut ui, &mut s);
         ui.show(Page::Touch);
         let events = tap_reset(&mut ui, &mut s);
         assert!(!events.contains(&Event::Changed));
-        assert!(s.raised.groups.contains_key("Keep"));
+        assert!(s.raised.profile_named("Keep"));
     }
 
     #[test]

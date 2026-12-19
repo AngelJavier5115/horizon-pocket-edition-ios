@@ -14,6 +14,11 @@
 //! too, is one group, "Default", of 0 and 2 for the hotbar and the action bar: they stand a
 //! little off the bottom of the screen, as in Bedrock.
 //!
+//! The player may keep several layouts by name, **profiles**, and take one up at a time. They are
+//! Horizon's own, kept in `raised-profiles.json` beside the mod's file: the profile in use is
+//! the groups themselves, so what is moved is in it with nothing to copy, and the others are
+//! as they were when it was left.
+//!
 //! This is the data and its arithmetic; the game moves what each layer draws by [`Config::shift`]
 //! (`game/interface/raised_hud.rs`), and the options page (`options_ui`) edits it.
 use crate::hud_layout::GuiDraw;
@@ -448,6 +453,97 @@ pub struct Config {
     pub groups: BTreeMap<String, Group>,
     #[serde(default)]
     pub settings: Settings,
+    /// The layouts the player saved by name, and the one in use. Horizon's own: they are in
+    /// `raised-profiles.json`, and the mod's file (`raised.json`) has none of it.
+    #[serde(skip)]
+    pub profiles: Profiles,
+}
+
+/// The file the profiles are kept in, beside the mod's own `raised.json`.
+pub const PROFILES_FILE: &str = "raised-profiles.json";
+
+/// The name of the profile a fresh install has: the layout the mod starts with.
+pub const FIRST_PROFILE: &str = "Default";
+
+/// Layouts the player saved by name (`Config::groups` of each), and which one is in use.
+///
+/// The one in use is not kept here: it is `Config::groups`, which is what the game draws, so what
+/// the player moves goes into it with nothing to copy. The others are as they were when it
+/// was left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profiles {
+    /// The name of the profile in use.
+    pub active: String,
+    /// The other profiles, by name.
+    pub others: BTreeMap<String, BTreeMap<String, Group>>,
+}
+
+impl Default for Profiles {
+    fn default() -> Self {
+        Self {
+            active: FIRST_PROFILE.to_owned(),
+            others: BTreeMap::new(),
+        }
+    }
+}
+
+/// What `raised-profiles.json` holds: every profile, the one in use too.
+#[derive(Serialize, Deserialize)]
+struct ProfilesFile {
+    #[serde(default)]
+    active: String,
+    #[serde(default)]
+    profiles: BTreeMap<String, BTreeMap<String, Group>>,
+}
+
+impl Profiles {
+    /// The file's profiles, or the one a fresh install has for a file there is not or one that
+    /// does not read (that one is kept beside, as `Config::load` keeps the mod's).
+    fn load(path: &Path) -> Self {
+        let Ok(bytes) = std::fs::read(path) else {
+            return Self::default();
+        };
+        match serde_json::from_slice::<ProfilesFile>(&bytes) {
+            Ok(file) => {
+                let active = file.active.trim();
+                let active = if active.is_empty() {
+                    FIRST_PROFILE
+                } else {
+                    active
+                };
+                let mut others = file.profiles;
+                // The one in use is the layout in `raised.json`, whatever the file says of it.
+                others.remove(active);
+                others.retain(|name, _| !name.trim().is_empty());
+                Self {
+                    active: active.to_owned(),
+                    others,
+                }
+            }
+            Err(_) => {
+                let _ = std::fs::write(path.with_extension("json.bad"), &bytes);
+                Self::default()
+            }
+        }
+    }
+
+    /// The file's text: every profile, with `layout` as the one in use.
+    fn to_json(&self, layout: &BTreeMap<String, Group>) -> String {
+        let mut profiles = self.others.clone();
+        profiles.insert(self.active.clone(), layout.clone());
+        let file = ProfilesFile {
+            active: self.active.clone(),
+            profiles,
+        };
+        serde_json::to_string_pretty(&file).unwrap_or_default()
+    }
+}
+
+/// Writes `text` to `path` whole or not at all.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, text)?;
+    std::fs::rename(temp, path)
 }
 
 /// The mod's own: one group, "Default", of 0 and 2, for the hotbar and the action bar, both
@@ -473,6 +569,7 @@ impl Default for Config {
         Self {
             groups: default_groups(),
             settings: Settings::default(),
+            profiles: Profiles::default(),
         }
     }
 }
@@ -784,10 +881,16 @@ impl Config {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    /// `Config.load`: the file, or the mod's defaults for a file there is not or one that does
-    /// not read (a file the player is mid-way through editing is not written over until the
-    /// next change).
+    /// `Config.load`, and the profiles beside it.
     pub fn load(path: &Path) -> Self {
+        let mut config = Self::load_layout(path);
+        config.profiles = Profiles::load(&path.with_file_name(PROFILES_FILE));
+        config
+    }
+
+    /// The mod's file, or the mod's defaults for a file there is not or one that does not read
+    /// (a file the player is mid-way through editing is not written over until the next change).
+    fn load_layout(path: &Path) -> Self {
         let Ok(bytes) = std::fs::read(path) else {
             return Self::default();
         };
@@ -802,14 +905,91 @@ impl Config {
         }
     }
 
-    /// `Config.save`. The defaults write no file: there is nothing of the player's to keep.
+    /// `Config.save`, and the profiles beside it. The defaults write no file: there is nothing
+    /// of the player's to keep.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if *self == Self::default() && !path.exists() {
-            return Ok(());
+        let plain = self.groups == default_groups() && self.settings == Settings::default();
+        if !plain || path.exists() {
+            write_whole(path, &self.to_json())?;
         }
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, self.to_json())?;
-        std::fs::rename(temp, path)
+        let profiles = path.with_file_name(PROFILES_FILE);
+        if self.profiles != Profiles::default() || profiles.exists() {
+            write_whole(&profiles, &self.profiles.to_json(&self.groups))?;
+        }
+        Ok(())
+    }
+
+    /// The profiles' names, in the order they are listed.
+    pub fn profile_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.profiles.others.keys().cloned().collect();
+        names.push(self.profiles.active.clone());
+        names.sort();
+        names
+    }
+
+    /// The name of the profile in use.
+    pub fn profile_active(&self) -> &str {
+        &self.profiles.active
+    }
+
+    /// Whether a profile has `name`.
+    pub fn profile_named(&self, name: &str) -> bool {
+        name == self.profiles.active || self.profiles.others.contains_key(name)
+    }
+
+    /// Takes up profile `name`: what is on screen goes back into the one that was in use, and
+    /// the HUD is as `name` left it. False, and nothing changes, for the one in use or one there
+    /// is not.
+    pub fn use_profile(&mut self, name: &str) -> bool {
+        let Some(next) = self.profiles.others.remove(name) else {
+            return false;
+        };
+        let left = std::mem::replace(&mut self.groups, next);
+        let was = std::mem::replace(&mut self.profiles.active, name.to_owned());
+        self.profiles.others.insert(was, left);
+        true
+    }
+
+    /// Saves what is on screen as a new profile `name`, and the HUD goes on in it. The one that
+    /// was in use is as it is now. False, and nothing changes, for a blank name or one a profile
+    /// has.
+    pub fn save_profile_as(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || self.profile_named(name) {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.profiles.active, name.to_owned());
+        self.profiles.others.insert(was, self.groups.clone());
+        true
+    }
+
+    /// Renames the profile in use. False, and nothing changes, for a blank name, its own or one
+    /// another profile has.
+    pub fn rename_profile(&mut self, to: &str) -> bool {
+        let to = to.trim();
+        if to.is_empty() || self.profile_named(to) {
+            return false;
+        }
+        self.profiles.active = to.to_owned();
+        true
+    }
+
+    /// Deletes the profile in use; the one listed after it (before it, for the last) is taken
+    /// up. False, and nothing changes, when it is the only one.
+    pub fn delete_profile(&mut self) -> bool {
+        let names = self.profile_names();
+        let Some(at) = names.iter().position(|name| *name == self.profiles.active) else {
+            return false;
+        };
+        let next = names
+            .get(at + 1)
+            .or_else(|| at.checked_sub(1).and_then(|before| names.get(before)));
+        let Some(groups) = next.and_then(|next| self.profiles.others.remove(next)) else {
+            return false;
+        };
+        self.profiles.active = next.cloned().unwrap_or_default();
+        self.groups = groups;
+        true
     }
 }
 
@@ -1197,6 +1377,124 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A profile is a layout saved by name: taking one up changes the HUD at once, and what the
+    /// player moves afterwards is kept in the one in use.
+    #[test]
+    fn a_profile_is_a_layout_saved_by_name_and_taking_it_up_changes_the_hud() {
+        let mut config = Config::default();
+        assert_eq!(config.profile_names(), ["Default"]);
+        assert_eq!(config.profile_active(), "Default");
+        // Nothing to switch to, and the only one is not deleted.
+        assert!(!config.use_profile("Default"));
+        assert!(!config.use_profile("Nowhere"));
+        assert!(!config.delete_profile());
+        // A new profile is what is on screen; the HUD goes on in it.
+        assert!(config.save_profile_as("  Wide  "));
+        assert_eq!(config.profile_names(), ["Default", "Wide"]);
+        assert_eq!(config.profile_active(), "Wide");
+        assert_eq!(config.shift(HOTBAR), [0, -2]);
+        // What is moved now is in "Wide", and "Default" is as it was.
+        config = config.placed(HOTBAR, [0, -30]);
+        assert_eq!(config.shift(HOTBAR), [0, -32]);
+        assert!(config.use_profile("Default"));
+        assert_eq!(config.profile_active(), "Default");
+        assert_eq!(config.shift(HOTBAR), [0, -2]);
+        assert!(config.use_profile("Wide"));
+        assert_eq!(config.shift(HOTBAR), [0, -32]);
+        // A name that is blank or taken (its own too) makes and renames nothing.
+        for name in ["", "   ", "Default", "Wide"] {
+            assert!(!config.save_profile_as(name), "{name:?}");
+            assert!(!config.rename_profile(name), "{name:?}");
+        }
+        assert_eq!(config.profile_names(), ["Default", "Wide"]);
+        assert!(config.rename_profile(" Tall "));
+        assert_eq!(config.profile_names(), ["Default", "Tall"]);
+        assert_eq!(config.profile_active(), "Tall");
+        assert_eq!(config.shift(HOTBAR), [0, -32], "only its name changed");
+        // Deleting the one in use takes up the next one listed, the one before it for the last.
+        assert!(config.delete_profile());
+        assert_eq!(config.profile_names(), ["Default"]);
+        assert_eq!(config.profile_active(), "Default");
+        assert_eq!(config.shift(HOTBAR), [0, -2]);
+        for name in ["Gamma", "Alpha"] {
+            assert!(config.save_profile_as(name));
+        }
+        assert_eq!(config.profile_names(), ["Alpha", "Default", "Gamma"]);
+        assert!(config.use_profile("Default"));
+        assert!(config.delete_profile());
+        assert_eq!(config.profile_active(), "Gamma");
+        assert!(config.delete_profile());
+        assert_eq!(config.profile_active(), "Alpha", "the last one steps back");
+        assert_eq!(config.profile_names(), ["Alpha"]);
+        // Settings are the player's whole, not a profile's.
+        let mut config = Config::default();
+        config.save_profile_as("Other");
+        config.settings.selection_indicator = SelectionIndicator::None;
+        assert!(config.use_profile("Default"));
+        assert_eq!(
+            config.settings.selection_indicator,
+            SelectionIndicator::None
+        );
+    }
+
+    /// The mod's own file is as the mod has it; the profiles are Horizon's, in a file beside it.
+    #[test]
+    fn profiles_are_kept_beside_the_mods_file_and_it_stays_the_mods() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-raised-profiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        let profiles = dir.join(PROFILES_FILE);
+        // The mod's file has no profiles in it.
+        assert!(!Config::default().to_json().contains("profiles"));
+        // A player from before profiles has a layout and none: it is the first profile.
+        let mut config = Config::default();
+        config.set_offset("Default", None, Some(9));
+        config.save(&path).unwrap();
+        assert!(!profiles.exists(), "nothing to keep that is not the layout");
+        let old = Config::load(&path);
+        assert_eq!(old, config);
+        assert_eq!(old.profile_names(), ["Default"]);
+        assert_eq!(old.shift(HOTBAR), [0, -9]);
+        // Profiles come back as they were left, the one in use and the others.
+        let mut config = Config::default();
+        assert!(config.save_profile_as("Compact"));
+        config = config.placed(HOTBAR, [0, -9]);
+        config.save(&path).unwrap();
+        assert!(profiles.exists());
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("Compact"));
+        let mut loaded = Config::load(&path);
+        assert_eq!(loaded, config);
+        assert_eq!(loaded.profile_active(), "Compact");
+        assert_eq!(loaded.shift(HOTBAR), [0, -11]);
+        assert!(loaded.use_profile("Default"));
+        assert_eq!(loaded.shift(HOTBAR), [0, -2]);
+        // The default layout with a profile saved is still kept, with no layout file to write.
+        let _ = std::fs::remove_file(&path);
+        let mut spare = Config::default();
+        assert!(spare.save_profile_as("Spare"));
+        spare.save(&path).unwrap();
+        assert!(!path.exists());
+        assert_eq!(Config::load(&path), spare);
+        // The file's word for the one in use is not the layout's: the mod's file is.
+        std::fs::write(
+            &profiles,
+            r#"{ "active": "A", "profiles": { "A": {}, "B": {}, " ": {} } }"#,
+        )
+        .unwrap();
+        let read = Config::load(&path);
+        assert_eq!(read.profile_names(), ["A", "B"]);
+        assert_eq!(read.profile_active(), "A");
+        assert_eq!(read.groups, default_groups());
+        // A file that does not read gives the first profile, and is kept beside.
+        std::fs::write(&profiles, "{ not json").unwrap();
+        assert_eq!(Config::load(&path).profiles, Profiles::default());
+        let kept = profiles.with_extension("json.bad");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ not json");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_cycles_go_round() {
         let mut position = Position::None;
@@ -1376,6 +1674,7 @@ mod tests {
                 },
             )]),
             settings: Settings::default(),
+            profiles: Profiles::default(),
         }
     }
 
@@ -1466,6 +1765,7 @@ mod tests {
         let none = Config {
             groups: BTreeMap::new(),
             settings: Settings::default(),
+            profiles: Profiles::default(),
         };
         // A group whose offset is nothing across, with layers that go that way.
         let mut quiet = mixed();

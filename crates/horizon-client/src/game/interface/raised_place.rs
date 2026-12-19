@@ -438,7 +438,10 @@ impl Game<'_> {
                 }
                 line
             }
-            _ => "Drag a box to move it. Tap one to pick it.".to_owned(),
+            _ => format!(
+                "Profile: {}. Drag a box to move it. Tap one to pick it.",
+                self.settings.raised.profile_active()
+            ),
         };
         let picked = selected.is_some();
         let tools = toolbar((w, h), picked);
