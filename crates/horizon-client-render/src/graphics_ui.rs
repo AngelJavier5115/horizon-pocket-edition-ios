@@ -1507,7 +1507,6 @@ impl Item {
 fn shown(item: Item, s: &Settings) -> bool {
     match item {
         Item::Horizon(H::Upscaling) => s.horizon.taa,
-        Item::Extra(crate::extras::Item::Fullbright) => !s.fullbright_held,
         _ => true,
     }
 }
@@ -1636,7 +1635,7 @@ impl Screen for GraphicsScreen {
             g::gpu_culling_offer(),
             g::reduced_far_detail_suggested(),
         );
-        shell::stamp_of(&(read(s), s.fullbright_held, offers))
+        shell::stamp_of(&(read(s), offers))
     }
     fn sheets(&self, s: &Settings) -> Vec<Sheet<Page, Item>> {
         let sheet = |(page, groups): (Page, Vec<(&'static str, Vec<Setting>)>)| Sheet {
@@ -2209,12 +2208,11 @@ mod tests {
         assert_eq!(key(&mut ui, &mut s, K::Escape), [Output::Done]);
     }
 
-    /// On another's server Fullbright's row is gone and the screen draws again; its choice is
-    /// kept for the next world that allows it (#3823).
+    /// Horizon PE lets Fullbright light a server's world too: its row is always there, and the
+    /// choice is the player's wherever they play (#46).
     #[test]
-    fn fullbright_row_is_hidden_while_held_and_keeps_its_choice() {
+    fn fullbright_row_is_always_listed() {
         let mut s = Settings::default();
-        s.extras.fullbright = true;
         let screen = GraphicsScreen::default();
         let listed = |s: &Settings, item| {
             let sheets = screen.sheets(s);
@@ -2222,15 +2220,8 @@ mod tests {
             groups.flat_map(|group| group.rows).any(|r| r.id == item)
         };
         let fullbright = Item::Extra(crate::extras::Item::Fullbright);
-        let lights = Item::Extra(crate::extras::Item::DynamicLights);
         assert!(listed(&s, fullbright));
-        let free = screen.stamp(&s);
-        s.fullbright_held = true;
-        assert!(!listed(&s, fullbright));
-        assert!(listed(&s, lights));
-        assert_ne!(screen.stamp(&s), free);
-        assert!(s.extras.fullbright);
-        s.fullbright_held = false;
+        s.extras.fullbright = true;
         assert!(listed(&s, fullbright));
     }
 

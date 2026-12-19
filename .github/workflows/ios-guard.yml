@@ -168,7 +168,7 @@ jobs:
           cargo test -p horizon-items --lib -- a_drunk_potion_s_name_loads_as_the_potion
           cargo test -p horizon-assets --lib -- only_lowercase_identifiers_name_a_model
           cargo test -p starling-catalog --test list --test pins
-          cargo test -p horizon-client-render --lib -- the_sprint_button_lights_while_the_player_sprints a_phone_drops_the_computers_rows imported_packs_are_offered bedrock_inventory many_names_wait_for_a_few_threads far_tiles_go_plain a_tile_is_beyond_reach a_pack_is_marked a_pack_marker_turns a_model_file_with_a_bad_name raised:: raised_screen:: the_touch_page_says_overlays the_raised_page_is
+          cargo test -p horizon-client-render --lib -- the_sprint_button_lights_while_the_player_sprints a_phone_drops_the_computers_rows imported_packs_are_offered bedrock_inventory many_names_wait_for_a_few_threads far_tiles_go_plain a_tile_is_beyond_reach a_pack_is_marked a_pack_marker_turns a_model_file_with_a_bad_name raised:: raised_screen:: the_touch_page_says_overlays the_raised_page_is fullbright_row_is_always_listed
           cargo test -p horizon-client-lib --lib -- sprint_echo:: a_finger_never_toggles contents_with_no_item_id a_drinking_witch a_passenger_refreshes_its_speed the_lists_the_app_carries the_plain_boot_screen a_texture_is_written_whole a_write_that_fails_leaves
           # The game's own modules (the game crate's tests: nothing else of it ran in a guard before):
           # sprint echo, the touch hold and toggle rules, Raised's sizes and its editor, the early title.
