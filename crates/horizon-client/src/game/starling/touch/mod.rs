@@ -1952,7 +1952,7 @@ impl Game<'_> {
         }
     }
     /// How far the on-screen keyboard covers the window, in pixels (Android, iOS).
-    fn keyboard_height(&self) -> u32 {
+    pub(in crate::game) fn keyboard_height(&self) -> u32 {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         if self.touch.keyboard {
             return crate::android::ime_height();

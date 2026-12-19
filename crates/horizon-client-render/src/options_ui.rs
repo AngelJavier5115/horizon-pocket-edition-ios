@@ -3525,6 +3525,11 @@ impl OptionsUi {
             max,
         })
     }
+    /// What the phone's on-screen keyboard covers of the screen's bottom, in GUI pixels (0 with
+    /// none): Raised's name window rises above it, as the chat does.
+    pub fn set_keyboard_lift(&mut self, covered: f32) {
+        self.raised.set_keyboard(covered);
+    }
     /// The on-screen keyboard's editor's text and selection on the focused field (Android),
     /// through the field's filter and limit as typing would leave them: a position after a
     /// character the filter drops moves back with it. A search's list goes back to its top
@@ -12148,7 +12153,7 @@ mod tests {
             "the box waits for a tap, as the mod's does"
         );
         assert!(!ui.typing());
-        tap(&mut ui, &mut s, popup(size, View::Add).input);
+        tap(&mut ui, &mut s, popup(size, View::Add, 0.0).input);
         assert!(ui.text_focused());
         // The game takes typed characters only while `typing` says a box has the focus.
         assert!(

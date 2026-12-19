@@ -205,6 +205,9 @@ pub struct RaisedScreen {
     slider: Option<Axis>,
     /// The groups' list brings the picked group into view the next time it is drawn.
     reveal: bool,
+    /// How much of the screen's bottom, in GUI pixels, the phone's keyboard covers: the name
+    /// windows rise above it, so what is typed shows.
+    keyboard: f32,
 }
 
 // The places of each screen, from the mod's sizes: a window centred on the screen, its panel
@@ -301,9 +304,19 @@ pub(crate) struct Popup {
     pub(crate) main: Rect,
 }
 
-pub(crate) fn popup(size: (f32, f32), view: View) -> Popup {
+/// Room left between a window and the phone's keyboard above which it sits.
+const KEYBOARD_GAP: f32 = 4.0;
+
+/// A popup window of the mod, centred. `keyboard` is what the phone's keyboard covers of the
+/// screen's bottom (the mod's computer has none): a window it would hide rises above it, never
+/// off the top.
+pub(crate) fn popup(size: (f32, f32), view: View, keyboard: f32) -> Popup {
     let width = if view == View::Remove { 114.0 } else { 164.0 };
-    let frame = window(size, width, 56.0);
+    let mut frame = window(size, width, 56.0);
+    let above = size.1.floor() - keyboard - KEYBOARD_GAP;
+    if keyboard > 0.0 && frame[1] + frame[3] > above {
+        frame[1] = (above - frame[3]).max(0.0);
+    }
     let (x, y) = (frame[0] + PAD, frame[1] + PAD);
     let w = width - 2.0 * PAD;
     let named = matches!(view, View::Add | View::Rename);
@@ -533,6 +546,11 @@ impl RaisedScreen {
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// What the phone's keyboard covers of the screen's bottom now, in GUI pixels (0 without one).
+    pub fn set_keyboard(&mut self, covered: f32) {
+        self.keyboard = covered.max(0.0);
     }
 
     /// The group picked, if it is still there.
@@ -867,7 +885,7 @@ impl RaisedScreen {
         at: (f32, f32),
         size: (f32, f32),
     ) -> Click {
-        let p = popup(size, self.view);
+        let p = popup(size, self.view, self.keyboard);
         if inside(p.close, at) {
             self.back(field);
             return Click::Pressed;
@@ -981,7 +999,7 @@ impl RaisedScreen {
                 );
                 (
                     self.draw_window(config, batch, atlas, field, cursor),
-                    Some(popup(size, view).frame),
+                    Some(popup(size, view, self.keyboard).frame),
                 )
             }
         };
@@ -1361,7 +1379,7 @@ impl RaisedScreen {
         field: &mut ui::EditBox,
         cursor: (f32, f32),
     ) -> Option<Vec<Text>> {
-        let p = popup(batch_size(batch), self.view);
+        let p = popup(batch_size(batch), self.view, self.keyboard);
         let mut tip = None;
         frame(batch, atlas, "popup/background", p.frame);
         button(batch, atlas, p.close, "\u{D7}", true, cursor);
@@ -1501,10 +1519,48 @@ mod tests {
         assert_eq!(g.available, [217.0, 30.0, 148.0, 180.0]);
         assert_eq!(g.x, [60.0, 213.0, 150.0, 20.0]);
         assert_eq!(g.y, [216.0, 213.0, 150.0, 20.0]);
-        let g = popup((427.0, 240.0), View::Add);
+        let g = popup((427.0, 240.0), View::Add, 0.0);
         assert_eq!(g.input, [138.0, 121.0, 100.0, 20.0]);
         assert_eq!(g.main, [240.0, 121.0, 48.0, 20.0]);
-        assert_eq!(popup((427.0, 240.0), View::Remove).frame[2], 114.0);
+        assert_eq!(popup((427.0, 240.0), View::Remove, 0.0).frame[2], 114.0);
+    }
+
+    #[test]
+    fn a_tap_on_the_raised_name_box_is_where_the_keyboard_left_it() {
+        let mut f = Fixture::new();
+        let g = select(SIZE);
+        assert_eq!(f.press(g.add), Click::Pressed);
+        // The keyboard comes up over the lower part: the box is drawn and read higher.
+        f.screen.set_keyboard(130.0);
+        let old = popup(SIZE, View::Add, 0.0);
+        let new = popup(SIZE, View::Add, 130.0);
+        assert!(new.input[1] < old.input[1]);
+        assert_eq!(f.press(old.input), Click::Nothing);
+        assert!(!f.field.focused, "its old place is not the box any more");
+        assert_eq!(f.press(new.input), Click::Nothing);
+        assert!(f.field.focused);
+        // And it is drawn there: the batch holds the window at the new place.
+        let batch = f.draw((0.0, 0.0));
+        assert!(!batch.vertices.is_empty());
+        f.field.insert_text("Up");
+        assert_eq!(f.press(new.main), Click::Changed);
+        assert_eq!(f.config.names(), ["Default", "Up"]);
+    }
+
+    #[test]
+    fn the_name_window_rises_above_the_phones_keyboard() {
+        let size = (427.0, 240.0);
+        let plain = popup(size, View::Add, 0.0);
+        // A keyboard over the lower half would hide the box: the window sits above it.
+        let up = popup(size, View::Add, 120.0);
+        assert!(up.frame[1] + up.frame[3] <= 240.0 - 120.0);
+        assert!(up.input[1] + up.input[3] <= 240.0 - 120.0);
+        assert_eq!(up.input[0], plain.input[0], "it only rises");
+        assert_eq!(up.frame[2..], plain.frame[2..]);
+        // One below the window moves nothing, and a tall one never takes it off the top.
+        assert_eq!(popup(size, View::Add, 40.0).frame, plain.frame);
+        assert_eq!(popup(size, View::Add, 500.0).frame[1], 0.0);
+        assert_eq!(popup(size, View::Remove, 0.0).frame[1], plain.frame[1]);
     }
 
     #[test]
@@ -1542,7 +1598,7 @@ mod tests {
         // Add: the window, a name, Confirm.
         assert_eq!(f.press(g.add), Click::Pressed);
         assert_eq!(f.screen.view(), View::Add);
-        let p = popup(SIZE, View::Add);
+        let p = popup(SIZE, View::Add, 0.0);
         assert_eq!(f.press(p.main), Click::Nothing, "a blank name is refused");
         assert_eq!(f.press(p.input), Click::Nothing);
         assert!(f.field.focused);
@@ -1555,7 +1611,7 @@ mod tests {
         let g = select(SIZE);
         assert_eq!(f.press(g.rename), Click::Pressed);
         assert_eq!(f.field.value, "Mine");
-        let p = popup(SIZE, View::Rename);
+        let p = popup(SIZE, View::Rename, 0.0);
         assert_eq!(f.press(p.main), Click::Nothing, "its own name is taken");
         f.field.set_value("Default");
         assert_eq!(f.press(p.main), Click::Nothing, "another group's is taken");
@@ -1575,7 +1631,7 @@ mod tests {
         assert!(f.screen.back(&mut f.field));
         assert_eq!(f.config.names(), ["Default", "Zed"], "closing keeps it");
         assert_eq!(f.press(g.remove), Click::Pressed);
-        assert_eq!(f.press(popup(SIZE, View::Remove).main), Click::Changed);
+        assert_eq!(f.press(popup(SIZE, View::Remove, 0.0).main), Click::Changed);
         assert_eq!(f.config.names(), ["Default"]);
         assert_eq!(f.press(g.edit), Click::Nothing, "nothing is picked now");
         // The cross leaves the page.
@@ -1746,7 +1802,10 @@ mod tests {
         assert_eq!(f.screen.view(), View::Settings);
         let was = f.config.settings.selection_indicator;
         assert_eq!(was, SelectionIndicator::Auto);
-        assert_eq!(f.press(popup(SIZE, View::Settings).main), Click::Changed);
+        assert_eq!(
+            f.press(popup(SIZE, View::Settings, 0.0).main),
+            Click::Changed
+        );
         assert_eq!(f.config.settings.selection_indicator, was.cycle(false));
         assert!(!f.draw((-1.0, -1.0)).vertices.is_empty());
         assert!(f.screen.back(&mut f.field));

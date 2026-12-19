@@ -294,6 +294,13 @@ impl Game<'_> {
             .renderer
             .as_ref()
             .map_or(Default::default(), |r| r.output());
+        // The phone's keyboard covers the screen's lower part: Raised's name window rises above it.
+        let covered = if batch.scale > 0.0 {
+            self.keyboard_height() as f32 / batch.scale
+        } else {
+            0.0
+        };
+        self.ui.options.set_keyboard_lift(covered);
         self.ui
             .options
             .draw_background(&self.settings, output, batch, &self.gui.atlas);

@@ -16,6 +16,10 @@ pub(super) struct StartupMenu {
     options: OptionsUi,
     /// The options screen is up (also the setup's Settings, game/setup.rs).
     pub(super) options_open: bool,
+    /// iOS: the window's keyboard is up for a text box of the options (the game's own screens ask
+    /// for it in `touch`).
+    #[cfg(target_os = "ios")]
+    keyboard: bool,
     /// The credits from Credits & Attribution, and their last frame.
     win: Option<(horizon_client::win_screen::WinScreen, Instant)>,
     /// The touch layout editor from Controls' Touch Controls, and the layout it edits (saved in
@@ -1699,6 +1703,17 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
+        // iOS: the window's keyboard while a box of the options has the focus.
+        #[cfg(target_os = "ios")]
+        {
+            let typing = self.menu.options_open && self.menu.options.typing();
+            if typing != self.menu.keyboard
+                && let Some(window) = &self.window
+            {
+                window.set_ime_allowed(typing);
+                self.menu.keyboard = typing;
+            }
+        }
         self.menu.options.diagnostics_status = super::diagnostics::status();
         if let Some(r) = &self.renderer {
             self.menu
@@ -1756,6 +1771,17 @@ impl Loading {
                 .renderer
                 .as_ref()
                 .map_or(Default::default(), |r| r.output());
+            // The phone's keyboard covers the screen's lower part: Raised's name window rises.
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            {
+                let up = self.menu.options.typing() && batch.scale > 0.0;
+                let covered = if up {
+                    crate::android::ime_height() as f32 / batch.scale
+                } else {
+                    0.0
+                };
+                self.menu.options.set_keyboard_lift(covered);
+            }
             self.menu
                 .options
                 .draw_background(&self.settings, output, batch, &gui.atlas);
