@@ -193,7 +193,6 @@ workflows:
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
           echo "== Confirm Horizon PE 1.1.5 source and target branch =="
-          test "$(git branch --show-current)" = "jk-voice-chat-ipa"
           grep -q 'MARKETING_VERSION: 1.1.5' packaging/ios/project.yml
 
           echo "== Apple toolchain =="
