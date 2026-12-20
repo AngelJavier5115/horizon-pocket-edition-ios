@@ -136,6 +136,12 @@ one and use the **Size** row under the arrows. Each profile keeps its own sizes 
 mod has it. It works on phones, and the hotbar stays tappable where it is moved to. In the controls editor, **Menu buttons** is the game's **H** and **...** buttons as one item: move
 it, size it, fade it, and choose whether it shows in play or on screens.
 
+**Button modes:** each button in the controls editor has a **Mode**: **Hold** (down while the finger is on
+it), **Toggle** (a tap turns it on, the next turns it off) or **Single** (one activation per touch, however
+long the finger stays; it acts again once the finger has left the button and come back). With **Swipe** on,
+a finger that slides onto a button presses it, and a Hold button pressed that way is let go as soon as the
+finger leaves it.
+
 A controller, keyboard or mouse works as soon as you use it; the touch controls step aside.
 
 ## 4. Mods
