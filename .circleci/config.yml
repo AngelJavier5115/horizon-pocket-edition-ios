@@ -125,7 +125,7 @@ jobs:
             cp -a "$app" game/Payload/
             (cd game && zip -qry ../HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa Payload)
 
-            python3 - <<'PY'
+            python3 - \<<'PY'
             import zipfile
             path = 'HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa'
             with zipfile.ZipFile(path) as ipa:
@@ -149,7 +149,7 @@ jobs:
             print(f'Validated {len(names)} IPA entries; JK Voice Chat 1.0.3 is bundled and no Mojang game files were found.')
             PY
 
-            python3 - <<'PY'
+            python3 - \<<'PY'
             from pathlib import Path
             import zipfile
             ipa = Path('HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa')
