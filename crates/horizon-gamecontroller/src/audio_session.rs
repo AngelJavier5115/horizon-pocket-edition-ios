@@ -12,6 +12,20 @@
 //!
 //! Elsewhere this answers "nothing": only an iPhone has a session to set.
 
+/// Prepares iOS for Earshot's voice chat: microphone input and game audio, while
+/// letting other apps' audio continue. Call before the game opens its own sound.
+/// PlayAndRecord follows the iPhone's Silent switch: voice chat remains audible.
+pub fn voice_chat_beside_others() -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        ios::voice_chat_beside_others()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        false
+    }
+}
+
 /// Lets other apps' sound play on while the game does. Called once, before the game opens its
 /// own sound. False where there is no session to set, or the system refused.
 pub fn play_beside_others() -> bool {
@@ -70,6 +84,29 @@ mod ios {
                 &*session,
                 setCategory: &*category,
                 withOptions: 1usize,
+                error: std::ptr::null_mut::<*mut AnyObject>()
+            ]
+        }
+    }
+
+    /// Recording-capable category for Earshot/CPAL. Keep mixing with other apps and
+    /// prefer the speakerphone route while allowing Bluetooth input.
+    pub fn voice_chat_beside_others() -> bool {
+        // SAFETY: a class method returning the shared session; any thread may call it.
+        let session: Option<Retained<AnyObject>> =
+            unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
+        let Some(session) = session else {
+            return false;
+        };
+        let category = NSString::from_str("AVAudioSessionCategoryPlayAndRecord");
+        // MixWithOthers (1), AllowBluetooth (4), DefaultToSpeaker (8).
+        // This is the same recording-capable session setup used by CPAL's iOS example,
+        // with mixing retained so game audio does not interrupt other apps.
+        unsafe {
+            msg_send![
+                &*session,
+                setCategory: &*category,
+                withOptions: 13usize,
                 error: std::ptr::null_mut::<*mut AnyObject>()
             ]
         }
