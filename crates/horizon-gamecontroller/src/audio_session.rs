@@ -89,7 +89,7 @@ mod ios {
         };
         let state = Arc::new((Mutex::new(None), Condvar::new()));
         let callback_state = state.clone();
-        let handler = block2::RcBlock::new(move |granted: bool| {
+        let handler = block2::RcBlock::<fn(bool)>::new(move |granted: bool| {
             let (lock, ready) = &*callback_state;
             *lock.lock().unwrap() = Some(granted);
             ready.notify_one();
