@@ -54,6 +54,20 @@ jobs:
           command: |
             source "$BASH_ENV"
             python3 tools/prepare_jk_voice_chat.py --finish
+            generated_audio="crates/horizon-client/src/game/network/remote/voicechat_audio.rs"
+            test -f "$generated_audio" || { echo "JK Voice Chat CPAL backend was not generated"; exit 1; }
+            grep -q 'request_microphone_permission()' "$generated_audio" || {
+              echo "Microphone permission request is missing from the generated CPAL backend"
+              exit 1
+            }
+            grep -q 'no usable microphone format; configs=' "$generated_audio" || {
+              echo "Detailed CoreAudio microphone diagnostics are missing"
+              exit 1
+            }
+            grep -q 'fn request_microphone_permission()' crates/horizon-gamecontroller/src/audio_session.rs || {
+              echo "iOS AVAudioSession microphone permission bridge is missing"
+              exit 1
+            }
       - run:
           name: Compile Horizon PE and JK Voice Chat for iOS
           no_output_timeout: 30m
@@ -108,6 +122,18 @@ jobs:
 
             app="$PWD/build-ios/HorizonPE.app"
             test -d "$app" || { echo "HorizonPE.app was not produced"; exit 1; }
+            python3 - "$app/Info.plist" <<'PY'
+            import plistlib, sys
+            with open(sys.argv[1], "rb") as source:
+                info = plistlib.load(source)
+            description = info.get("NSMicrophoneUsageDescription")
+            capabilities = info.get("UIRequiredDeviceCapabilities", [])
+            if not isinstance(description, str) or not description.strip():
+                raise SystemExit("Built Info.plist is missing NSMicrophoneUsageDescription")
+            if "microphone" not in capabilities:
+                raise SystemExit("Built Info.plist is missing microphone in UIRequiredDeviceCapabilities")
+            print("Validated microphone purpose string and hardware capability in built Info.plist.")
+            PY
             test -f "$app/horizon-native-mods/voice_chat/horizon-mod.toml" || {
               echo "JK Voice Chat 1.0.3 runtime package was not bundled"
               exit 1
