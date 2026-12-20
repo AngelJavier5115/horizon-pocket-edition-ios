@@ -70,7 +70,7 @@ pub fn play_with_silent_switch(on: bool) -> bool {
 
 #[cfg(target_os = "ios")]
 mod ios {
-    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+    use objc2::{class, msg_send, rc::Retained, runtime::{AnyObject, Bool}};
     use objc2_foundation::NSString;
 
     // AVAudioSession lives in AVFAudio.
@@ -89,9 +89,9 @@ mod ios {
         };
         let state = Arc::new((Mutex::new(None), Condvar::new()));
         let callback_state = state.clone();
-        let handler = block2::RcBlock::<dyn Fn(bool)>::new(move |granted: bool| {
+        let handler = block2::RcBlock::<dyn Fn(Bool)>::new(move |granted: Bool| {
             let (lock, ready) = &*callback_state;
-            *lock.lock().unwrap() = Some(granted);
+            *lock.lock().unwrap() = Some(granted.as_bool());
             ready.notify_one();
         });
         // SAFETY: AVAudioSession copies the completion block; the worker waits while the
