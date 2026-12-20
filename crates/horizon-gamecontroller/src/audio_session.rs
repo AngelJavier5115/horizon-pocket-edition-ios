@@ -87,6 +87,12 @@ mod ios {
         let Some(session) = session else {
             return Err("AVAudioSession is unavailable".into());
         };
+        // CPAL's iOS backend needs a recording-capable category before it
+        // enumerates RemoteIO input formats. Permission alone is not enough:
+        // the default iOS category is not suitable for microphone capture.
+        if !voice_chat_beside_others() {
+            return Err("iOS could not configure the microphone audio session".into());
+        }
         let state = Arc::new((Mutex::new(None), Condvar::new()));
         let callback_state = state.clone();
         let handler = block2::RcBlock::<dyn Fn(Bool)>::new(move |granted: Bool| {
