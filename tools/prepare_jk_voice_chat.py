@@ -46,6 +46,20 @@ def add_dependency(manifest: Path, line: str) -> None:
     manifest.write_text(text.replace(marker, marker + line + "\n", 1), encoding="utf-8")
 
 
+def add_target_dependency(manifest: Path, target: str, line: str) -> None:
+    text = manifest.read_text(encoding="utf-8")
+    name = line.split("=", 1)[0].strip()
+    section = f"[target.'cfg(target_os = \"{target}\")'.dependencies]"
+    if section not in text:
+        raise SystemExit(f"{manifest}: missing {section}")
+    before, after = text.split(section, 1)
+    if re.search(rf"(?m)^{re.escape(name)}\\s*=", after.split("\\n[", 1)[0]):
+        return
+    manifest.write_text(before + section + "\\n" + line + after.split(section, 1)[1] if False else
+                        text.replace(section + "\\n", section + "\\n" + line + "\\n", 1),
+                        encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle-only", action="store_true",
@@ -126,13 +140,13 @@ def main() -> None:
     )
 
     client_manifest = client / "Cargo.toml"
-    add_dependency(client_manifest, 'aes-gcm = "0.10"')
-    add_dependency(client_manifest, 'cpal = { version = "0.16.0", default-features = false }')
-    add_dependency(client_manifest, 'opus-rs = { path = "../opus-rs" }')
+    add_target_dependency(client_manifest, "ios", 'aes-gcm = "0.10"')
+    add_target_dependency(client_manifest, "ios", 'cpal = { version = "0.16.0", default-features = false }')
+    add_target_dependency(client_manifest, "ios", 'opus-rs = { path = "../opus-rs" }')
     replace_once(
         client / "src/lib.rs",
         "pub mod game;\n",
-        "pub mod game;\n/// JKearnsl Voice Chat 1.0.3, built into the iOS game.\npub mod voice_chat;\n",
+        "pub mod game;\n/// JKearnsl Voice Chat 1.0.3, built into the iOS game.\n#[cfg(target_os = \"ios\")]\npub mod voice_chat;\n",
     )
 
     # The native module is injected into game::network::remote by native_stage.sh.
