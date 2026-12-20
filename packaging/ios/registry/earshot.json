@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "generated": "2026-12-20T00:00:00Z",
+  "projects": [
+    {
+      "id": "earshot",
+      "kind": "native-mod",
+      "name": "Earshot",
+      "summary": "Proximity voice chat for Simple Voice Chat and Plasmo Voice servers, with push-to-talk and 3D audio.",
+      "license": "MIT AND BSD-3-Clause",
+      "source": "https://github.com/selfmonoraque5/earshot",
+      "versions": [
+        {
+          "version": "2.1.6",
+          "api": "native-1/7ec3f5b46c2cd06bff377e8080bffef3e7edff19",
+          "game": "26.3",
+          "file": {
+            "name": "earshot-2.1.6.hmod",
+            "url": "https://github.com/selfmonoraque5/earshot/releases/download/v2.1.6/earshot-2.1.6.hmod",
+            "size": 454539,
+            "sha256": "61eabd6dec25fa7ccc8c950fdf62d4fdc4cc089df765ef9c6c73dcbe70bcd0d0"
+          }
+        }
+      ]
+    }
+  ],
+  "revoked": []
+}
