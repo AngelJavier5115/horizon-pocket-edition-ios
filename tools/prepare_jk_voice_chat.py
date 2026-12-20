@@ -7,6 +7,7 @@ entry and copies its runtime manifest/assets into the iOS app bundle inputs.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import shutil
@@ -46,12 +47,38 @@ def add_dependency(manifest: Path, line: str) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle-only", action="store_true",
+                        help="patch the native mixin helpers before native_stage.sh")
+    parser.add_argument("--finish", action="store_true",
+                        help="install the engine, dependencies and runtime package after native_stage.sh")
+    args = parser.parse_args()
+    if args.bundle_only == args.finish:
+        parser.error("choose exactly one of --bundle-only or --finish")
+
     work = ROOT / ".local/jk-voice-chat-upstream"
-    if work.exists():
-        shutil.rmtree(work)
-    work.parent.mkdir(parents=True, exist_ok=True)
-    run("git", "clone", "--filter=blob:none", "--no-checkout", UPSTREAM, str(work))
-    run("git", "checkout", "--detach", REVISION, cwd=work)
+    if not work.exists():
+        work.parent.mkdir(parents=True, exist_ok=True)
+        run("git", "clone", "--filter=blob:none", "--no-checkout", UPSTREAM, str(work))
+        run("git", "checkout", "--detach", REVISION, cwd=work)
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+    if actual != REVISION:
+        raise SystemExit(f"JK source pin mismatch: expected {REVISION}, got {actual}")
+
+    # Helpers are inlined by horizon-mixins, so rewrite them before native_stage.sh.
+    substitutions = {
+        "voice_chat::engine": "crate::voice_chat::engine",
+        "voice_chat::config": "crate::voice_chat::config",
+        "crate::game::remote::voicechat_audio": "crate::game::network::remote::voicechat_audio",
+    }
+    for helper in MOD.glob("*.rs"):
+        text = helper.read_text(encoding="utf-8")
+        for old, new in substitutions.items():
+            text = text.replace(old, new)
+        helper.write_text(text, encoding="utf-8")
+    if args.bundle_only:
+        print(f"JK Voice Chat helper paths prepared for native_stage ({REVISION[:12]}).", flush=True)
+        return
 
     client = ROOT / "crates/horizon-client"
     voice = client / "src/voice_chat"
@@ -116,18 +143,6 @@ def main() -> None:
     remote = client / "src/game/network/remote/voicechat_audio.rs"
     remote.parent.mkdir(parents=True, exist_ok=True)
     remote.write_text(audio_text, encoding="utf-8")
-
-    # Rewrite upstream helper paths for this fork's module layout and the embedded engine.
-    substitutions = {
-        "voice_chat::engine": "crate::voice_chat::engine",
-        "voice_chat::config": "crate::voice_chat::config",
-        "crate::game::remote::voicechat_audio": "crate::game::network::remote::voicechat_audio",
-    }
-    for helper in MOD.glob("*.rs"):
-        text = helper.read_text(encoding="utf-8")
-        for old, new in substitutions.items():
-            text = text.replace(old, new)
-        helper.write_text(text, encoding="utf-8")
 
     # Runtime package: the app loads the checked manifest and the mod's translations/sprites.
     package = ROOT / ".local/ios/horizon-native-mods/voice_chat"
