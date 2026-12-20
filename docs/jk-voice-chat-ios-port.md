@@ -28,3 +28,26 @@ The mod speaks the Simple Voice Chat protocol. A server address alone does not e
 ## Safety / build integrity
 
 Do not add JK's original .hmod to the existing `ios_native_sdk.py add` invocation: it is expected to be refused. Do not publish an IPA as a JK build until the voice engine and iOS audio backend are actually linked and the physical-device tests above pass.
+
+## Follow-up source compatibility check (2026-12-20)
+
+The JK 1.0.3 manifest contains **two native modules** (audio, key_labels) and **five native mixins** (tick, language, options, hud, name_tag). The earlier six-mixin count was incorrect.
+
+The manifest's pinned Horizon revision is a real commit in horizon-rust/horizon (0a875da91dbb0fdcb7ba8c42c11341aa229af51a, 2026-11-20). The fork's source has diverged from that revision: the remote tick method still exists, but several target modules have moved. The current fork locations are:
+
+| JK manifest target (old layout) | Current fork source |
+| --- | --- |
+| game::remote::Game::tick_remote | game/network/remote/mod.rs — tick_remote still exists |
+| game::options::Game::load_language | game/interface/options.rs |
+| game::options::Game::open_options_at | game/interface/options.rs |
+| game::extras::Game::draw_extras | game/interface/extras.rs |
+| game::names::Game::styled_name_tag_quads | game/interface/names.rs |
+| game::modding::mods::Game key-label module | game/modding/mods/mod.rs |
+
+The Rust functions were found in those current files, but this is only a path/signature reconnaissance; it is not proof that JK's old bindings and local variables still match. Each mixin must be adapted against the current function body and compiled.
+
+JK's crate also has local path dependencies (horizon-mod-api under .horizon/sdk/api and opus-rs under src/opus-rs). The iOS catalog SDK refuses non-registry dependencies as well as native mixins/modules. A proper port therefore needs a vendored/rewired workspace crate and explicit native integration; simply calling ios_native_sdk.py add cannot work.
+
+The existing iOS build feature includes Horizon's CPAL audio feature, and the fork's lockfile includes CPAL/CoreAudio crates. That is encouraging for audio I/O, but JK's CPAL backend still needs to be compiled for this target and tested with microphone permission and live input on the iPhone. The AVAudioSession category setup alone is not a microphone backend.
+
+**Current branch status:** no JK engine, native mixins, or JK package has been integrated yet. The Codemagic workflow still describes/builds the Earshot branch and is deliberately not being used for jk-voice-chat-ipa. Do not trigger a build until the clean JK integration and a separate ZIP artifact workflow are in place.
