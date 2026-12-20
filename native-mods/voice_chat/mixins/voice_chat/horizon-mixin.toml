@@ -16,7 +16,7 @@ source = "audio.rs"
 # The hotkey labels are translated in the game's Mods page.
 [[module]]
 id = "key_labels"
-file = "crates/horizon-client/src/game/modding/mods/mod.rs"
+file = "crates/horizon-client/src/game/interface/options.rs"
 name = "voicechat_key_labels"
 source = "key_labels.rs"
 
