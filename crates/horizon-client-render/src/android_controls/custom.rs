@@ -220,7 +220,10 @@ impl TouchControls {
         started: bool,
         ended: bool,
     ) -> bool {
-        if self.custom_fingers.contains_key(&id) || (started && self.custom_at(point).is_some()) {
+        if self.custom_fingers.contains_key(&id)
+            || self.once.contains_key(&id)
+            || (started && self.custom_at(point).is_some())
+        {
             return self.custom_update(id, point, started, ended);
         }
         if started
@@ -240,7 +243,10 @@ impl TouchControls {
     /// Handles touch input for `visible_in_menu` GoyControl buttons & auxiliary controls while any
     /// menu (Main Title Menu, Inventory, Container, Pause, Options) is open.
     pub fn menu_update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> bool {
-        if self.custom_fingers.contains_key(&id) || (started && self.custom_at(point).is_some()) {
+        if self.custom_fingers.contains_key(&id)
+            || self.once.contains_key(&id)
+            || (started && self.custom_at(point).is_some())
+        {
             self.custom_update(id, point, started, ended)
         } else {
             self.inventory_update(id, point, started, ended)
@@ -317,9 +323,12 @@ impl TouchControls {
         started: bool,
         ended: bool,
     ) -> bool {
+        self.once_track(id, point, started, ended);
         if let Some(key) = self.custom_fingers.get(&id).cloned() {
             if ended {
                 self.custom_fingers.remove(&id);
+                self.swiped.remove(&id);
+                self.once.remove(&id);
                 let was_passthrough = self
                     .fingers
                     .remove(&id)
@@ -328,26 +337,86 @@ impl TouchControls {
                 let _ = was_passthrough;
                 return true;
             }
-            // Horizon PE: a finger that holds a button and moves onto another with Swipe on lets
-            // go of the first and presses the second, so a row of them plays as the finger
-            // slides along it. A pass-through hold keeps looking and keeps its button.
-            if !started
-                && let Some(index) = self.custom_at(point)
-                && let Some(target) = self.swipe_target(index)
-                && target.0 != key
-                && (self.in_menu || !self.custom_key_passes_through(&key))
-            {
-                self.custom_fingers.remove(&id);
-                self.release_custom_key(key);
-                self.swipe_press(id, target);
-            }
-            // If this custom button has Pass-through enabled in gameplay, let TouchControls::update
-            // also compute camera look delta for this finger!
-            if !self.in_menu
+            // Horizon PE: a press made by sliding onto a button lasts while the finger is over
+            // it: off it, the key is let go, though the finger is still down. A press made by
+            // touching the button is held until the finger lifts.
+            let off = !started
                 && self
-                    .fingers
+                    .swiped
                     .get(&id)
-                    .is_some_and(|(r, _)| matches!(r, Role::Look { .. }))
+                    .is_some_and(|&index| !self.over_custom(index, point));
+            if off {
+                self.custom_fingers.remove(&id);
+                self.swiped.remove(&id);
+                self.release_custom_key(key);
+            } else {
+                // Horizon PE: a finger that holds a button and moves onto another with Swipe on
+                // lets go of the first and presses the second, so a row of them plays as the
+                // finger slides along it. A pass-through hold keeps looking and keeps its button.
+                if !started
+                    && let Some(index) = self.custom_at(point)
+                    && let Some(target) = self.swipe_target(index)
+                    && target.0 != key
+                    && (self.in_menu || !self.custom_key_passes_through(&key))
+                {
+                    self.custom_fingers.remove(&id);
+                    self.swiped.remove(&id);
+                    self.release_custom_key(key);
+                    self.swipe_press(id, index, target);
+                }
+                // If this custom button has Pass-through enabled in gameplay, let
+                // TouchControls::update also compute camera look delta for this finger!
+                if !self.in_menu
+                    && self
+                        .fingers
+                        .get(&id)
+                        .is_some_and(|(r, _)| matches!(r, Role::Look { .. }))
+                {
+                    return false;
+                }
+                // A finger that slid onto the button keeps being the stick, the Attack button or
+                // the shield it was, as it moves over it.
+                if self.swiped.contains_key(&id)
+                    && self.fingers.get(&id).is_some_and(|(r, _)| {
+                        matches!(r, Role::Move(_) | Role::Button(_) | Role::Shield)
+                    })
+                {
+                    return false;
+                }
+                return true;
+            }
+        }
+        // Horizon PE: a finger that activated a Single button (or reached a Toggle one by a
+        // swipe) stays with it: it takes no other press on it, and moves on to a Swipe button.
+        if let Some(single::Once {
+            on: single::Spent::Custom(index),
+            left,
+        }) = self.once.get(&id).copied()
+        {
+            if ended {
+                self.once.remove(&id);
+                self.passthrough_fingers.remove(&id);
+                self.fingers.remove(&id);
+                return true;
+            }
+            if !started
+                && let Some(next) = self.custom_at(point)
+                && next != index
+                && let Some(target) = self.swipe_target(next)
+            {
+                self.swipe_press(id, next, target);
+                return false;
+            }
+            // Off its button the finger is free to do whatever else it was doing; on it, a finger
+            // that is the stick, the Attack button, the shield or the view goes on being it.
+            if left
+                || (!self.in_menu
+                    && self.fingers.get(&id).is_some_and(|(r, _)| {
+                        matches!(
+                            r,
+                            Role::Look { .. } | Role::Move(_) | Role::Button(_) | Role::Shield
+                        )
+                    }))
             {
                 return false;
             }
@@ -359,7 +428,7 @@ impl TouchControls {
             && let Some(index) = self.custom_at(point)
             && let Some(target) = self.swipe_target(index)
         {
-            self.swipe_press(id, target);
+            self.swipe_press(id, index, target);
         }
         if started
             && let Some(index) = self.custom_at(point)
@@ -373,24 +442,42 @@ impl TouchControls {
             let placement = self.custom_placement(index);
             self.clicked = true;
             if placement.toggleable && key != "mouse.virtual.toggle" {
-                let now_on = !self.latched_custom.remove(&key);
-                if now_on {
-                    self.latched_custom.insert(key.clone());
-                }
-                self.custom_events.push((key, now_on));
-                for extra in extras {
-                    if now_on {
-                        self.latched_custom.insert(extra.clone());
-                    } else {
-                        self.latched_custom.remove(&extra);
-                    }
-                    self.custom_events.push((extra, now_on));
-                }
+                self.flip_latch(key, extras);
                 if !placement.passthrough || self.in_menu {
                     self.fingers.insert(id, (Role::Ignore, point));
                     return true;
                 }
                 return false;
+            }
+            // Horizon PE: Single activates the button once and holds nothing: the finger is spent
+            // on it until it has left the button and come back (single.rs).
+            if placement.is_single() && key != "mouse.virtual.toggle" {
+                self.pulse(&std::iter::once(key).chain(extras).collect::<Vec<_>>());
+                self.once.insert(
+                    id,
+                    single::Once {
+                        on: single::Spent::Custom(index),
+                        left: false,
+                    },
+                );
+                if placement.passthrough && !self.in_menu {
+                    self.fingers.insert(
+                        id,
+                        (
+                            Role::Look {
+                                start: point,
+                                since: Instant::now(),
+                                dragged: true,
+                                held_use: false,
+                                committed: false,
+                            },
+                            point,
+                        ),
+                    );
+                } else {
+                    self.fingers.insert(id, (Role::Ignore, point));
+                }
+                return true;
             }
             let pressed = !self.custom_fingers.values().any(|k| *k == key)
                 && !self.latched_custom.contains(&key);
@@ -455,9 +542,12 @@ impl TouchControls {
             return None;
         }
         let btn = self.settings.custom_buttons.get(index)?;
+        // A key another finger holds, or a latch holds, is not pressed again by a Hold button;
+        // a Toggle button flips it and a Single one presses it once, whatever holds it.
+        let taken = self.custom_fingers.values().any(|k| *k == btn.key)
+            || self.latched_custom.contains(&btn.key);
         if btn.key == "key.keyboard.unknown"
-            || self.custom_fingers.values().any(|k| *k == btn.key)
-            || self.latched_custom.contains(&btn.key)
+            || (taken && self.custom_placement(index).press_mode() == layout::PressMode::Hold)
         {
             return None;
         }
@@ -471,14 +561,6 @@ impl TouchControls {
             .cloned()
             .collect();
         Some((btn.key.clone(), extras))
-    }
-    /// Finger `id` presses what `swipe_target` named.
-    fn swipe_press(&mut self, id: u64, (key, extras): (String, Vec<String>)) {
-        self.custom_fingers.insert(id, key.clone());
-        self.custom_events.push((key, true));
-        self.custom_events
-            .extend(extras.into_iter().map(|extra| (extra, true)));
-        self.clicked = true;
     }
     /// Whether a button carrying `key` has Pass-through on: a finger on it looks as well.
     fn custom_key_passes_through(&self, key: &str) -> bool {
@@ -516,6 +598,7 @@ impl TouchControls {
         std::mem::take(&mut self.custom_events)
     }
     pub(super) fn clear_custom(&mut self) {
+        self.swiped.clear();
         let mut keys: std::collections::BTreeSet<_> = std::mem::take(&mut self.custom_fingers)
             .into_values()
             .collect();
@@ -560,7 +643,8 @@ impl TouchControls {
             }
             let [nx, ny, nw, nh] = p.rect(self.aspect());
             let rect = [nx * b.width, ny * b.height, nw * b.width, nh * b.height];
-            let held = self.custom_fingers.values().any(|key| *key == button.key);
+            let held = self.custom_fingers.values().any(|key| *key == button.key)
+                || self.once_pressed_custom(i);
             let toggled = self.latched_custom.contains(&button.key);
             let pressed = held || toggled;
             let base_opacity = if self.editor.is_some() {

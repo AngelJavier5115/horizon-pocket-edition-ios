@@ -319,6 +319,11 @@ pub struct Placement {
     /// GoyControl Swipeable: sliding a finger from outside onto this button activates it.
     #[serde(default)]
     pub swipeable: bool,
+    /// Horizon PE's Single mode: a touch activates the button once, however long it is kept
+    /// down; it activates again when the finger has left it and come back, or in a new touch.
+    /// Where Toggle is on too, Toggle is the mode (`press_mode`).
+    #[serde(default)]
+    pub single: bool,
     /// Button shape: 0 = Rounded, 1 = Square, 2 = Circle/Pill, 3 = CutOctagon, 4 = Diamond, 5 = Hexagon.
     #[serde(default)]
     pub shape: u8,
@@ -365,6 +370,64 @@ pub struct Placement {
     #[serde(default)]
     pub visible_in_menu: bool,
 }
+/// How a button answers a touch (the Control Hub's "Mode"): held for as long as the finger is on
+/// it, latched on and off by taps, or activated once per touch (Horizon PE's Single).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PressMode {
+    Hold,
+    Toggle,
+    Single,
+}
+impl PressMode {
+    /// The mode the Mode button goes to from this one.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Hold => Self::Toggle,
+            Self::Toggle => Self::Single,
+            Self::Single => Self::Hold,
+        }
+    }
+    /// The mode's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hold => "Hold",
+            Self::Toggle => "Toggle",
+            Self::Single => "Single",
+        }
+    }
+    /// The Control Hub's label for its Mode button.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hold => "Mode: Hold",
+            Self::Toggle => "Mode: Toggle",
+            Self::Single => "Mode: Single",
+        }
+    }
+}
+impl Placement {
+    /// How this button answers a touch. A file with both Toggle and Single says Toggle.
+    pub fn press_mode(&self) -> PressMode {
+        if self.toggleable {
+            PressMode::Toggle
+        } else if self.single {
+            PressMode::Single
+        } else {
+            PressMode::Hold
+        }
+    }
+    pub fn set_press_mode(&mut self, mode: PressMode) {
+        self.toggleable = mode == PressMode::Toggle;
+        self.single = mode == PressMode::Single;
+    }
+    /// The Mode button was pressed: Hold, then Toggle, then Single, then Hold again.
+    pub fn cycle_press_mode(&mut self) {
+        self.set_press_mode(self.press_mode().next());
+    }
+    /// Whether a touch activates this button once (Single, and not Toggle as well).
+    pub fn is_single(&self) -> bool {
+        self.press_mode() == PressMode::Single
+    }
+}
 impl Placement {
     pub fn new(x: f32, y: f32, size: f32) -> Self {
         Self {
@@ -374,6 +437,7 @@ impl Placement {
             passthrough: false,
             toggleable: false,
             swipeable: false,
+            single: false,
             shape: 0,
             icon_id: 0,
             width_ratio: 1.0,

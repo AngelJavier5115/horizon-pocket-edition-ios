@@ -300,7 +300,7 @@ impl TouchControls {
                 && let Some(selected) = e.selected
             {
                 let slot = self.settings.slot(selected);
-                self.settings.layouts[self.settings.mode.index()][slot].toggleable ^= true;
+                self.settings.layouts[self.settings.mode.index()][slot].cycle_press_mode();
             } else if layout::contains([0.565, 0.46, 0.115, 0.06], p)
                 && let Some(selected) = e.selected
             {
@@ -429,7 +429,13 @@ impl TouchControls {
             plate(b, a, [0.32, 0.88, 0.36, 0.07], "Remove button", false);
             let p = self.placement(selected);
             plate(b, a, [0.32, 0.46, 0.115, 0.06], "PassThru", p.passthrough);
-            plate(b, a, [0.442, 0.46, 0.115, 0.06], "Toggle", p.toggleable);
+            plate(
+                b,
+                a,
+                [0.442, 0.46, 0.115, 0.06],
+                p.press_mode().name(),
+                p.toggleable || p.is_single(),
+            );
             plate(b, a, [0.565, 0.46, 0.115, 0.06], "Swipe", p.swipeable);
             plate(
                 b,
@@ -678,7 +684,7 @@ impl TouchControls {
             }
             if layout::contains([0.442, 0.46, 0.115, 0.06], p) {
                 if let Some(btn) = self.settings.custom_buttons.get_mut(idx) {
-                    btn.layouts[mode_idx].toggleable ^= true;
+                    btn.layouts[mode_idx].cycle_press_mode();
                 }
                 return true;
             }
@@ -895,7 +901,13 @@ impl TouchControls {
         {
             let p = btn.layouts[self.settings.mode.index()];
             plate(b, a, [0.32, 0.46, 0.115, 0.06], "PassThru", p.passthrough);
-            plate(b, a, [0.442, 0.46, 0.115, 0.06], "Toggle", p.toggleable);
+            plate(
+                b,
+                a,
+                [0.442, 0.46, 0.115, 0.06],
+                p.press_mode().name(),
+                p.toggleable || p.is_single(),
+            );
             plate(b, a, [0.565, 0.46, 0.115, 0.06], "Swipe", p.swipeable);
             plate(
                 b,

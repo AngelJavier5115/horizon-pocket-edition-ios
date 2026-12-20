@@ -41,6 +41,9 @@ pub use editor::{Editor, EditorDragKind, PickerStep};
 pub mod layout;
 /// Horizon PE: this port's own rules for the controls (pocket.rs).
 pub mod pocket;
+/// Horizon PE: a button's Single mode, and swipe presses that last while the finger is over the
+/// button (single.rs).
+mod single;
 /// Horizon PE: "Hitbox size", the attack that just misses and still lands (wide_hits.rs).
 pub mod wide_hits;
 pub use layout::{
@@ -302,6 +305,11 @@ pub struct TouchControls {
     fingers: BTreeMap<u64, (Role, [f32; 2])>,
     passthrough_fingers: BTreeSet<u64>,
     custom_fingers: BTreeMap<u64, String>,
+    /// Horizon PE: the fingers whose custom button was pressed by sliding onto it (Hold mode), and
+    /// which button: let go once the finger is off it. And the fingers that spent their touch on a
+    /// Single button (single.rs).
+    swiped: BTreeMap<u64, usize>,
+    once: BTreeMap<u64, single::Once>,
     latched_custom: BTreeSet<String>,
     latched_controls: u32,
     custom_events: Vec<(String, bool)>,
@@ -387,6 +395,8 @@ impl Default for TouchControls {
             fingers: BTreeMap::new(),
             passthrough_fingers: BTreeSet::new(),
             custom_fingers: BTreeMap::new(),
+            swiped: BTreeMap::new(),
+            once: BTreeMap::new(),
             latched_custom: BTreeSet::new(),
             latched_controls: 0,
             custom_events: Vec::new(),
@@ -610,6 +620,7 @@ impl TouchControls {
         self.passthrough_fingers.remove(&id);
         self.zoom_release(id);
         self.fingers.remove(&id);
+        self.once.remove(&id);
     }
     pub fn tap(&mut self, button: Button) {
         self.pending.set(button, true);
@@ -1119,7 +1130,7 @@ impl TouchControls {
         if self.editor.is_some() {
             self.draw_editor_toolbar(b, a);
         }
-        let state = self.state();
+        let state = self.drawn_state();
         for control in Control::ALL {
             if !self.visible_for_state(control, self.in_menu) {
                 continue;
@@ -1474,6 +1485,7 @@ impl TouchControls {
         }
         if ended {
             self.passthrough_fingers.remove(&id);
+            self.once.remove(&id);
             self.zoom_release(id);
             if let Some((
                 Role::Look {
@@ -1633,9 +1645,11 @@ impl TouchControls {
                         Role::Ignore
                     }
                 }
+                // Horizon PE: a Sprint button set to Single presses once, whatever "Toggle Sprint" says.
                 Some(Control::Sprint)
-                    if self.settings.sprint_toggle
-                        || self.placement(Control::Sprint).toggleable =>
+                    if !self.placement(Control::Sprint).is_single()
+                        && (self.settings.sprint_toggle
+                            || self.placement(Control::Sprint).toggleable) =>
                 {
                     self.sprint_latched = !self.sprint_latched;
                     Role::Ignore
@@ -1655,6 +1669,16 @@ impl TouchControls {
                     if self.placement(c).passthrough {
                         self.passthrough_fingers.insert(id);
                     }
+                    // Horizon PE: Single presses once and holds nothing (`spend_press`).
+                    if self.placement(c).is_single() && Self::button(c).is_some() {
+                        self.once.insert(
+                            id,
+                            single::Once {
+                                on: single::Spent::Control(c),
+                                left: false,
+                            },
+                        );
+                    }
                     Self::button(c).map_or(Role::Ignore, Role::Button)
                 }
                 None => Role::Look {
@@ -1672,6 +1696,7 @@ impl TouchControls {
                     Button::RightTrigger => self.pending.triggers[1] = 1.0,
                     _ => self.pending.set(button, true),
                 }
+                self.spend_press(id, point);
             }
             return [0.0; 2];
         }
@@ -1732,6 +1757,7 @@ impl TouchControls {
         self.cancel_editor_gesture();
         self.inventory_shift = false;
         self.clear_custom();
+        self.once.clear();
         self.fingers.clear();
         self.passthrough_fingers.clear();
         self.latched_controls = 0;

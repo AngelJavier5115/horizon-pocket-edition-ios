@@ -184,6 +184,20 @@ mod's own file, `raised.json`, is as the mod writes it, and is not changed by si
 player who never uses them has the same files as before. **Reset Raised** on the Touch page puts
 everything back as the mod has it, with one profile: it asks for a second tap first.
 
+## Button modes
+
+Each button in the controls editor (Control Hub > pick a button > **Mode**) has a mode, and the
+Mode button steps through them: **Hold** (the button is down for as long as the finger is on it),
+**Toggle** (a tap turns it on, the next tap turns it off) and **Single** (a touch activates it
+once, however long the finger stays; it activates again only after the finger has left the button
+and come back onto it, or in a new touch). Single is for what should happen once per touch: one
+click, one jump, one placed block. With **Swipe** on, a finger that slides onto a button presses
+it: a Hold button so pressed is held only while the finger is over it and let go when the finger
+leaves (a button pressed by touching it directly is held until the finger lifts, as before); a
+Single or Toggle button acts once on arriving, and again when the finger comes back to it. The
+layout files keep it as `single` beside `toggleable`; a file from before has neither and plays as
+Hold.
+
 ## Device checklist
 
 Install the IPA beside any other build, then, in order:
@@ -219,5 +233,10 @@ Install the IPA beside any other build, then, in order:
     the lines `Horizon: startup: ... ms after the app began` that say where the time went; if a
     start ever ends while the title is up, the next one shows the plain black screen first (the
     marker `horizon-early-title-pending` beside `options.txt`) and the one after is as usual.
+15. **Button modes:** in the controls editor set a button to **Single** (tap **Mode** twice from
+    Hold): in a world, keep a finger on it and see it act once; slide the finger off and back on
+    and see it act again. Turn on **Swipe** for a Hold button, hold Attack or walk with one finger,
+    slide another finger across the button: it holds while the finger is on it and lets go when
+    the finger leaves.
 
 If anything fails, send the diagnostic ZIP (step 10) or `Horizon PE/logs` from the Files app.

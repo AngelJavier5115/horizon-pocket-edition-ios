@@ -1959,7 +1959,7 @@ pub fn draw_goy_hud(
                 || (!custom.third_key.is_empty() && tok == custom.third_key)
         });
         let is_vmouse_on = custom.key == "mouse.virtual.toggle" && virtual_mouse;
-        let held = is_active_token && !p.toggleable;
+        let held = (is_active_token && !p.toggleable) || tc.once_pressed_custom(i);
         let toggled = (is_active_token && p.toggleable) || is_vmouse_on;
 
         let raw_fill = if held {
@@ -6604,15 +6604,7 @@ pub fn draw_hud_editor(
                             p.passthrough,
                             false,
                         ),
-                        (
-                            if p.toggleable {
-                                "Mode: Toggle"
-                            } else {
-                                "Mode: Hold"
-                            },
-                            p.toggleable,
-                            false,
-                        ),
+                        (p.press_mode().label(), p.toggleable || p.is_single(), false),
                         (
                             if p.swipeable {
                                 "Swipe: ON"
@@ -8292,9 +8284,7 @@ pub fn touch_hud_editor(
                                 0 => mutate_placement(tc, &ed, &|pl| {
                                     pl.passthrough = !pl.passthrough
                                 }),
-                                1 => {
-                                    mutate_placement(tc, &ed, &|pl| pl.toggleable = !pl.toggleable)
-                                }
+                                1 => mutate_placement(tc, &ed, &|pl| pl.cycle_press_mode()),
                                 2 => mutate_placement(tc, &ed, &|pl| pl.swipeable = !pl.swipeable),
                                 _ => {
                                     if let Some(idx) = ed.selected_custom {
