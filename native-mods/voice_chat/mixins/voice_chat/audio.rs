@@ -1,6 +1,6 @@
-//! The sound card: the microphone feeds 48 kHz mono samples to the mic
-//! thread, the speakers pull from the mixer. cpal's streams live on a thread
-//! of their own, as they aren't `Send` everywhere.
+// The sound card: the microphone feeds 48 kHz mono samples to the mic
+// thread, the speakers pull from the mixer. cpal's streams live on a thread
+// of their own, as they aren't `Send` everywhere.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfig};
 use std::sync::atomic::{AtomicBool, Ordering};
