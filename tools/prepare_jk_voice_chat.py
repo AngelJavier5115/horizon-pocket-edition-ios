@@ -214,6 +214,10 @@ def main() -> None:
         )
     })?;""",
     )
+    if "let configs_result = device.supported_input_configs();" not in audio_text:
+        raise SystemExit("failed to add CoreAudio microphone configuration diagnostics")
+    if "default_info" not in audio_text or "configs_error" not in audio_text:
+        raise SystemExit("microphone diagnostics are incomplete")
     remote_audio = client / "src/game/network/remote/voicechat_audio.rs"
     remote_audio.parent.mkdir(parents=True, exist_ok=True)
     remote_audio.write_text(audio_text, encoding="utf-8")
