@@ -26,6 +26,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "android
 import native_mod_adapt as adapt  # noqa: E402
 
 ANDROID = '#[cfg(target_os = "android")]'
+IOS_TRUE = '#[cfg(any(target_os = "android", target_os = "ios"))]'
 TARGET = re.compile(r'^\s*target\s*=\s*"([^"]*)"', re.M)
 
 
@@ -62,6 +63,13 @@ def without_android(text: str) -> tuple[str, int]:
     lines = text.split("\n")
     out, gone, i = [], 0, 0
     while i < len(lines):
+        # This build targets iOS: keep phone-specific code, but remove the cfg wrapper
+        # so horizon-mixins can parse the target function body.
+        if lines[i].strip() == IOS_TRUE and i + 1 < len(lines) and statement(lines[i + 1]):
+            gone += 1
+            out.append(lines[i + 1])
+            i += 2
+            continue
         if lines[i].strip() == ANDROID and i + 1 < len(lines) and statement(lines[i + 1]):
             gone += 1
             i += 2
@@ -92,6 +100,8 @@ def self_test() -> None:
         "impl Game<'_> {",
         "    fn draw(&mut self) {",
         "        self.a();",
+        '        #[cfg(any(target_os = "android", target_os = "ios"))]',
+        "        self.mobile_options_open();",
         '        #[cfg(target_os = "android")]',
         "        self.wardrobe(batch);",
         '        #[cfg(target_os = "android")]',
@@ -113,8 +123,8 @@ def self_test() -> None:
         "}",
     ])
     new, gone = without_android(text)
-    assert gone == 2, gone
-    assert "wardrobe" not in new and "self.a();\n        #[cfg" in new
+    assert gone == 3, gone
+    assert "self.mobile_options_open();" in new and "wardrobe" not in new and "self.a();\n        #[cfg" in new
     assert "self.f(cape)" not in new and "        self.d();\n        self.g(cape);" in new
     # A block, another condition and an item keep their attribute.
     assert new.count(ANDROID) == 2 and "self.d();" in new and "fn only" in new
