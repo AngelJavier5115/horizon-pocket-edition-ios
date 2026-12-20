@@ -193,6 +193,46 @@ def main() -> None:
         "        SampleFormat::U32 => output::<u32>(device, &config, mixer, |v| ((v as f64 + 1.0) * 2147483647.5) as u32),\n"
         "        SampleFormat::U64 => output::<u64>(device, &config, mixer, |v| ((v as f64 + 1.0) * 9223372036854775807.5) as u64),\n",
     )
+    audio_text = audio_text.replace(
+        """    let configs = device
+        .supported_input_configs()
+        .map(|c| c.collect())
+        .unwrap_or_default();
+    let supported =
+        choose(configs, device.default_input_config().ok()).ok_or("no usable microphone format")?;""",
+        """    let configs_result = device.supported_input_configs();
+    let (configs, configs_error) = match configs_result {
+        Ok(configs) => (configs.collect::<Vec<_>>(), "ok".to_string()),
+        Err(error) => (Vec::new(), error.to_string()),
+    };
+    let default_result = device.default_input_config();
+    let default_info = match &default_result {
+        Ok(config) => format!(
+            "{:?}/{}Hz/{}ch",
+            config.sample_format(),
+            config.sample_rate().0,
+            config.channels()
+        ),
+        Err(error) => format!("error: {error}"),
+    };
+    let config_info = configs
+        .iter()
+        .map(|config| format!(
+            "{:?}:{}-{}Hz/{}ch",
+            config.sample_format(),
+            config.min_sample_rate().0,
+            config.max_sample_rate().0,
+            config.channels()
+        ))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let supported = choose(configs, default_result.ok()).ok_or_else(|| {
+        format!(
+            "no usable microphone format; configs=[{}]; enumeration={}; default={}",
+            config_info, configs_error, default_info
+        )
+    })?;""",
+    )
     remote_audio = client / "src/game/network/remote/voicechat_audio.rs"
     remote_audio.parent.mkdir(parents=True, exist_ok=True)
     remote_audio.write_text(audio_text, encoding="utf-8")
