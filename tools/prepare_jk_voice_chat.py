@@ -125,6 +125,13 @@ def main() -> None:
             text.replace("crate::", "crate::voice_chat::engine::"),
             encoding="utf-8",
         )
+    engine_root = voice / "engine/mod.rs"
+    engine_text = engine_root.read_text(encoding="utf-8")
+    engine_text = engine_text.replace(
+        'pub const ID: &str = env!("CARGO_PKG_NAME");',
+        'pub const ID: &str = "voice_chat";',
+    )
+    engine_root.write_text(engine_text, encoding="utf-8")
 
     # Opus is JK's bundled, pure-Rust implementation. Keep it as a normal workspace crate.
     opus = ROOT / "crates/opus-rs"
