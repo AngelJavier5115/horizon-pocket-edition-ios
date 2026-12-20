@@ -1,0 +1,170 @@
+workflows:
+  horizon-earshot-ipa:
+    name: Horizon PE 1.1.5 with Earshot 2.1.6 (ZIP)
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      vars:
+        IOS_TARGET: aarch64-apple-ios
+        PYTHONUNBUFFERED: "1"
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: earshot-ios
+          include: true
+          source: true
+    scripts:
+      - name: Build Horizon PE 1.1.5 with Earshot 2.1.6
+        script: |
+          set -euo pipefail
+          export BITRISE_SOURCE_DIR="$CM_BUILD_DIR"
+          export BITRISE_DEPLOY_DIR="$CM_BUILD_DIR/artifacts"
+          export BITRISE_BUILD_NUMBER="${BUILD_NUMBER:-1}"
+          export BITRISE_GIT_COMMIT="${CM_COMMIT:-$(git rev-parse HEAD)}"
+          cd "$CM_BUILD_DIR"
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+          echo "== Confirm Horizon PE 1.1.5 source =="
+          grep -q 'MARKETING_VERSION: 1.1.5' packaging/ios/project.yml || {
+            echo "This branch is not based on Horizon PE 1.1.5"
+            exit 1
+          }
+
+          echo "== Apple toolchain =="
+          bash tools/ci/ios-toolchain.sh
+
+          echo "== Rust toolchain =="
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          bash tools/ci/rustup_install.sh --profile minimal --component clippy --target "$IOS_TARGET"
+          rustc --version
+
+          echo "== Validate and integrate Earshot 2.1.6 =="
+          python3 tools/ios_native_sdk.py --self-test
+          python3 tools/ios_native_sdk.py index-check packaging/ios/registry/earshot.json
+          python3 tools/ios_native_sdk.py add packaging/ios/registry/earshot.json .local/ios-cache/native earshot@2.1.6
+
+          echo "== Build Horizon game for iOS 16+ =="
+          (
+            export IPHONEOS_DEPLOYMENT_TARGET=16.0
+            export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS:-} -C link-arg=-miphoneos-version-min=16.0"
+            export CFLAGS_aarch64_apple_ios="-miphoneos-version-min=16.0 ${CFLAGS_aarch64_apple_ios:-}"
+            export HORIZON_IOS_PUBLIC=1
+            export HORIZON_IOS_BUILD_COMMIT="$BITRISE_GIT_COMMIT"
+            cargo build --release --keep-going --target "$IOS_TARGET" -p horizon-ios-game
+          )
+
+          echo "== Install Java 25 and XcodeGen =="
+          if ! /usr/libexec/java_home -v 25 >/dev/null 2>&1; then
+            brew install --cask temurin@25
+          fi
+          export JAVA_HOME="$(/usr/libexec/java_home -v 25)"
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+          echo "== Prepare official game resources and iOS assets =="
+          mkdir -p .local/ios-cache/minecraft
+          image="$TMPDIR/horizon-pe-prep.sparseimage"
+          hdiutil create -size 16g -fs 'Case-sensitive APFS' -volname HorizonPEPrep -type SPARSE "$image" >/dev/null
+          hdiutil attach "$image" >/dev/null
+          cleanup() {
+            hdiutil detach /Volumes/HorizonPEPrep >/dev/null 2>&1 || true
+            rm -f "$image"
+          }
+          trap cleanup EXIT
+          python3 tools/ios_prepare.py --java-home "$JAVA_HOME" --minecraft .local/ios-cache/minecraft --work /Volumes/HorizonPEPrep/work
+          cleanup
+          trap - EXIT
+
+          echo "== Bundle unsigned Horizon PE app =="
+          rm -rf build-ios
+          (cd packaging/ios && xcodegen generate)
+          HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonPE.xcodeproj \
+            -target HorizonPE -configuration Release -sdk iphoneos -arch arm64 \
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            CURRENT_PROJECT_VERSION="$BITRISE_BUILD_NUMBER" \
+            CONFIGURATION_BUILD_DIR="$BITRISE_SOURCE_DIR/build-ios" \
+            build > xcode-build.log 2>&1 || { tail -120 xcode-build.log; exit 1; }
+
+          app="$BITRISE_SOURCE_DIR/build-ios/HorizonPE.app"
+          test -d "$app" || { echo "HorizonPE.app was not produced"; exit 1; }
+          test -f "$BITRISE_SOURCE_DIR/.local/ios-cache/native/horizon-native-mods/earshot/horizon-mod.toml" || {
+            echo "Earshot 2.1.6 package was not prepared"
+            exit 1
+          }
+          cp -a "$BITRISE_SOURCE_DIR/.local/ios-cache/native/horizon-native-mods" "$app/"
+          for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do
+            test -f "$app/assets/$asset" || { echo "Missing app asset: $asset"; exit 1; }
+          done
+          cmp -s "$app/HorizonPE" "target/$IOS_TARGET/release/horizon-ios-game" || {
+            echo "The app bundle does not contain the Rust game binary"
+            exit 1
+          }
+
+          echo "== Create the IPA inside the build workspace =="
+          rm -rf game
+          mkdir -p game/Payload
+          cp -a "$app" game/Payload/
+          (cd game && zip -qry "$BITRISE_SOURCE_DIR/HorizonPE-1.1.5-Earshot.ipa" Payload)
+
+          echo "== Verify the IPA and Earshot package =="
+          python3 - <<'PY'
+          import zipfile
+          path = 'HorizonPE-1.1.5-Earshot.ipa'
+          with zipfile.ZipFile(path) as ipa:
+              if ipa.testzip() is not None:
+                  raise SystemExit('IPA archive is corrupt')
+              names = ipa.namelist()
+          def is_game_file(name):
+              if name.endswith(('.jar', 'asset-index.json')):
+                  return True
+              if name.startswith('Payload/HorizonPE.app/horizon-native-mods/'):
+                  return False
+              return name.endswith('.ogg') or '/minecraft/' in name
+          bad = [name for name in names if is_game_file(name)]
+          if bad:
+              raise SystemExit(f'IPA contains Mojang game files: {bad[:5]}')
+          required = [
+              'Payload/HorizonPE.app/Info.plist',
+              'Payload/HorizonPE.app/horizon-native-mods/earshot/horizon-mod.toml',
+          ]
+          missing = [name for name in required if name not in names]
+          if missing:
+              raise SystemExit(f'IPA is missing expected app files: {missing}')
+          print(f'Validated {len(names)} IPA entries; Earshot is bundled and no Mojang game files were found.')
+          PY
+
+          echo "== Wrap IPA in a real ZIP (only ZIP is published) =="
+          rm -rf "$BITRISE_DEPLOY_DIR"
+          mkdir -p "$BITRISE_DEPLOY_DIR"
+          python3 - <<'PY'
+          from pathlib import Path
+          import io
+          import zipfile
+
+          ipa = Path('HorizonPE-1.1.5-Earshot.ipa')
+          archive = Path('artifacts/HorizonPE-1.1.5-Earshot.zip')
+          archive.parent.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_STORED) as outer:
+              outer.write(ipa, arcname=ipa.name)
+          with zipfile.ZipFile(archive) as outer:
+              if outer.testzip() is not None or outer.namelist() != [ipa.name]:
+                  raise SystemExit('Outer ZIP is corrupt or contains unexpected files')
+              with zipfile.ZipFile(io.BytesIO(outer.read(ipa.name))) as inner:
+                  if inner.testzip() is not None:
+                      raise SystemExit('The IPA inside the ZIP is corrupt')
+                  inner_names = inner.namelist()
+                  if 'Payload/HorizonPE.app/Info.plist' not in inner_names:
+                      raise SystemExit('The IPA inside the ZIP is invalid')
+                  if 'Payload/HorizonPE.app/horizon-native-mods/earshot/horizon-mod.toml' not in inner_names:
+                      raise SystemExit('The IPA inside the ZIP does not contain Earshot')
+          print(f'Validated ZIP with one IPA: {archive} ({archive.stat().st_size} bytes)')
+          PY
+          ls -lh "$BITRISE_DEPLOY_DIR/HorizonPE-1.1.5-Earshot.zip"
+    artifacts:
+      - artifacts/HorizonPE-1.1.5-Earshot.zip
