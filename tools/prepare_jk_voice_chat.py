@@ -167,8 +167,8 @@ def main() -> None:
         "voice_chat::engine", "crate::voice_chat::engine"
     )
     audio_text = audio_text.replace(
-        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\\n    let name",
-        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\\n    horizon_gamecontroller::audio_session::request_microphone_permission()?;\\n    let name",
+        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\n    let name",
+        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\n    horizon_gamecontroller::audio_session::request_microphone_permission()?;\n    let name",
     )
     if "request_microphone_permission()?" not in audio_text:
         raise SystemExit("failed to add the iOS microphone permission gate")
