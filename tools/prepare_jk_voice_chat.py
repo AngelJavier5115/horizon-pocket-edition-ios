@@ -146,8 +146,24 @@ def main() -> None:
         'file = "crates/horizon-client/src/game/network/remote/mod.rs"',
     )
     text = text.replace(
-        'file = "crates/horizon-client/src/game/modding/mods/mod.rs"',
-        'file = "crates/horizon-client/src/game/modding/mods/mod.rs"',
+        'horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"',
+        f'horizon = "{subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()}"',
+    )
+    text = text.replace(
+        'horizon_client::game::remote::Game',
+        'horizon_client::game::network::remote::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::options::Game',
+        'horizon_client::game::interface::options::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::extras::Game',
+        'horizon_client::game::interface::extras::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::names::Game',
+        'horizon_client::game::interface::names::Game',
     )
     manifest.write_text(text, encoding="utf-8")
 
