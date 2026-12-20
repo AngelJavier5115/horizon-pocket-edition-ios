@@ -166,6 +166,12 @@ def main() -> None:
     audio_text = audio_text.replace(
         "voice_chat::engine", "crate::voice_chat::engine"
     )
+    audio_text = audio_text.replace(
+        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\\n    let name",
+        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\\n    horizon_gamecontroller::audio_session::request_microphone_permission()?;\\n    let name",
+    )
+    if "request_microphone_permission()?" not in audio_text:
+        raise SystemExit("failed to add the iOS microphone permission gate")
     # iOS/CoreAudio may expose microphone formats beyond the four common
     # integer/float formats. Accept the additional CPAL scalar formats and
     # convert them to/from the engine's normalized f32 samples.
