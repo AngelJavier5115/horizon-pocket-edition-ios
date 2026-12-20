@@ -53,12 +53,11 @@ def add_target_dependency(manifest: Path, target: str, line: str) -> None:
     if section not in text:
         raise SystemExit(f"{manifest}: missing {section}")
     before, after = text.split(section, 1)
-    if re.search(rf"(?m)^{re.escape(name)}\\s*=", after.split("\\n[", 1)[0]):
+    section_body = after.split("\n[", 1)[0]
+    if re.search(rf"(?m)^{re.escape(name)}\s*=", section_body):
         return
-    manifest.write_text(before + section + "\\n" + line + after.split(section, 1)[1] if False else
-                        text.replace(section + "\\n", section + "\\n" + line + "\\n", 1),
-                        encoding="utf-8")
-
+    text = text.replace(section + "\n", section + "\n" + line + "\n", 1)
+    manifest.write_text(text, encoding="utf-8")
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
