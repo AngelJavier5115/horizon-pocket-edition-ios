@@ -1,0 +1,81 @@
+[mod]
+id = "voice_chat"
+version = "1.0.3"
+priority = 100
+
+[compatibility]
+horizon_revision = "188be346e166fca80694eef27e691344e3ec8b73"
+
+# CPAL backend: compiled inside the remote-game module so it can use the game's audio feature.
+[[module]]
+id = "audio"
+file = "crates/horizon-client/src/game/network/remote/mod.rs"
+name = "voicechat_audio"
+source = "audio.rs"
+
+# The hotkey labels are translated in the game's Mods page.
+[[module]]
+id = "key_labels"
+file = "crates/horizon-client/src/game/modding/mods/mod.rs"
+name = "voicechat_key_labels"
+source = "key_labels.rs"
+
+[[injection]]
+id = "tick"
+target = "horizon_client::game::network::remote::Game<'_>::tick_remote"
+kind = "HEAD"
+helper = "tick.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
+[[injection]]
+id = "language"
+target = "horizon_client::game::interface::options::Game<'_>::load_language"
+kind = "HEAD"
+helper = "language.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "code", ty = "&str", value = "code" },
+]
+
+[[injection]]
+id = "options"
+target = "horizon_client::game::interface::options::Game<'_>::open_options_at"
+kind = "HEAD"
+helper = "options.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
+[[injection]]
+id = "hud"
+target = "horizon_client::game::interface::extras::Game<'_>::draw_extras"
+kind = "AFTER_CALL"
+selector = "self.native_render_gui_post"
+require = 1
+ordinal = 0
+result = "()"
+helper = "hud.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *batch" },
+  { name = "corners", ty = "&mut horizon_client::extras_hud::Corners", value = "$local_mut:corners:0" },
+]
+
+[[injection]]
+id = "name_tag"
+target = "horizon_client::game::interface::names::Game<'_>::styled_name_tag_quads"
+kind = "HEAD"
+helper = "name_tag.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "o", ty = "glam::DVec3", value = "o" },
+  { name = "lines", ty = "&[(horizon_client::text::Text, f64)]", value = "lines" },
+  { name = "text_alpha", ty = "u32", value = "text_alpha" },
+  { name = "background", ty = "bool", value = "background" },
+  { name = "text_layer", ty = "u32", value = "text_layer" },
+  { name = "light", ty = "u32", value = "light" },
+  { name = "unit", ty = "f32", value = "unit" },
+  { name = "out", ty = "&mut Vec<horizon_client::mesher::Vertex>", value = "&mut *out" },
+]
