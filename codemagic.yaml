@@ -178,13 +178,6 @@ workflows:
         IOS_TARGET: aarch64-apple-ios
         PYTHONUNBUFFERED: "1"
       xcode: latest
-    triggering:
-      events:
-        - push
-      branch_patterns:
-        - pattern: jk-voice-chat-ipa
-          include: true
-          source: true
     scripts:
       - name: Build Horizon PE and integrate JK Voice Chat 1.0.3
         script: |
