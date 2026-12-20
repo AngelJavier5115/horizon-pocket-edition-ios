@@ -1069,6 +1069,33 @@ def self_test() -> None:
     p = plan(package(manifest, cargo))
     assert (p["id"], p["version"], p["side"], p["hooks"], p["api"]) == (
         "zoom", "1.2.0", "Client", "crate::hooks", "mod_api"), p
+
+    # A self-contained Rust crate inside a native mod is a safe local dependency (Earshot's core).
+    core_cargo = ('[package]\\nname = "earshot-core"\\nversion = "2.1.6"\\nedition = "2024"\\n'
+                  '[dependencies]\\nserde_json = "1"\\n')
+    local_files = package(
+        manifest,
+        cargo + 'earshot-core = { path = "src/core" }\\n',
+        more={"src/core/Cargo.toml": core_cargo.encode(),
+              "src/core/src/lib.rs": b"pub fn ready() {}\\n"},
+    )
+    local_plan = plan(local_files)
+    assert local_plan["local_members"] == ["src/core"], local_plan
+    assert 'earshot-core = { path = "src/core" }' in package_manifest(local_plan)
+    try:
+        plan(package(manifest, cargo + 'outside = { path = "../outside" }\\n'))
+    except Refused as why:
+        assert "unsafe path" in str(why), why
+    else:
+        raise AssertionError("a local dependency escaped the mod package")
+
+    with tempfile.TemporaryDirectory() as folder:
+        workspace = Path(folder)
+        (workspace / "Cargo.toml").write_text('[workspace]\\nmembers = [\\n    "crates/a",\\n]\\n', encoding="utf-8")
+        workspace_member(workspace, ["native-mods-build/earshot/src/core"])
+        members_text = (workspace / "Cargo.toml").read_text(encoding="utf-8")
+        assert '"native-mods-build/*"' in members_text and '"native-mods-build/earshot/src/core"' in members_text
+
     made = package_manifest(p)
     assert 'name = "hmod-zoom"' in made and 'name = "hmod_zoom"' in made, made
     assert 'serde = { version = "1" }' in made, made
