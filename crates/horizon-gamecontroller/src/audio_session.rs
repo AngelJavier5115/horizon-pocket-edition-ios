@@ -26,6 +26,19 @@ pub fn voice_chat_beside_others() -> bool {
     }
 }
 
+/// Requests iOS microphone authorization before CPAL queries the RemoteIO input unit.
+/// Call from the audio worker: the permission dialog can be handled by the main run loop.
+pub fn request_microphone_permission() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        ios::request_microphone_permission()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        Ok(())
+    }
+}
+
 /// Lets other apps' sound play on while the game does. Called once, before the game opens its
 /// own sound. False where there is no session to set, or the system refused.
 pub fn play_beside_others() -> bool {
@@ -63,6 +76,37 @@ mod ios {
     // AVAudioSession lives in AVFAudio.
     #[link(name = "AVFAudio", kind = "framework")]
     unsafe extern "C" {}
+
+    /// Ask TCC for microphone access and wait off the main thread for its completion.
+    pub fn request_microphone_permission() -> Result<(), String> {
+        use std::sync::{Arc, Condvar, Mutex};
+        use std::time::Duration;
+
+        let session: Option<Retained<AnyObject>> =
+            unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
+        let Some(session) = session else {
+            return Err("AVAudioSession is unavailable".into());
+        };
+        let state = Arc::new((Mutex::new(None), Condvar::new()));
+        let callback_state = state.clone();
+        let handler = block2::RcBlock::new(move |granted: bool| {
+            let (lock, ready) = &*callback_state;
+            *lock.lock().unwrap() = Some(granted);
+            ready.notify_one();
+        });
+        // SAFETY: AVAudioSession copies the completion block; the worker waits while the
+        // main run loop remains free to display and handle the system permission prompt.
+        let _: () = unsafe { msg_send![&*session, requestRecordPermission: &*handler] };
+        let (lock, ready) = &*state;
+        let result = ready
+            .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(30), |value| value.is_none())
+            .map_err(|_| "waiting for microphone permission failed".to_string())?;
+        match *result.0 {
+            Some(true) => Ok(()),
+            Some(false) => Err("microphone permission denied; enable it in iPhone Settings".into()),
+            None => Err("timed out waiting for microphone permission".into()),
+        }
+    }
 
     /// The "playback" category, which the ring switch does not silence, with the option to mix
     /// with other apps' sound (`AVAudioSessionCategoryOptionMixWithOthers`, 1).
