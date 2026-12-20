@@ -27,3 +27,25 @@ The hostname `starfay.net` alone does not establish that the server runs Simple 
 ## Build status
 
 No IPA has been built from this branch. This branch is intentionally separate from `earshot-ios`; the existing Earshot work remains preserved.
+
+
+## Source-level inspection (2026-12-20)
+
+The source tree was inspected against JKearnsl/voice-chat main (manifest and audio backend):
+
+- The upstream audio mixin is not a thin wrapper: it installs a process-wide `AudioBackend` once, owns a worker thread, opens independent input/output streams, enumerates devices, detects route/device changes, and restarts streams. A replacement must preserve these lifecycle semantics; swapping only the CPAL calls is insufficient.
+- The upstream `tick` mixin installs the audio backend before each remote tick, reads player positions/listener orientation from the remote game, advances the voice engine, and sends the protocol payloads through the game connection. This is coupled to upstream internal types and packet APIs.
+- The upstream `hud`, `options`, and `key_labels` mixins also depend on Horizon internals. They cannot be copied into this fork without validating every target signature and binding.
+- The iOS app's `install_platform()` sets up the generic mod runtime, but this does not register JK's source-level native modules or mixins. The iOS catalog packager explicitly rejects packages containing `[native.module]` and `[native.mixin]` tables.
+- The fork's remote-game source is organized under `crates/horizon-client/src/game/network/remote/`; upstream JK declares source hooks under `horizon_client::game::remote`. Treat this as a likely source-layout/API divergence to resolve against the exact pinned Horizon revision, not as a safe path substitution.
+
+## Implementation gate
+
+Do not publish a purported iOS-ready `.hmod` or ask for a device build until all of the following exist in this branch:
+
+1. A reproducible source comparison against JK's pinned Horizon and mixins revisions.
+2. A native integration path that compiles the modules/mixins into the iOS app (the existing catalog-only packager is not that path).
+3. A tested iOS audio backend satisfying the upstream `AudioBackend` / `AudioStream` contract, including permission handling and interruption/route changes.
+4. Build checks proving that the voice engine, audio backend, tick/network hooks, HUD and key labels are all linked.
+
+No functional mod or IPA is claimed at this stage. The separate `jk-voice-chat-ios` branch and the Earshot branch remain preserved.
