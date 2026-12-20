@@ -22,7 +22,7 @@ source = "key_labels.rs"
 
 [[injection]]
 id = "tick"
-target = "horizon_client::game::network::remote::Game<'_>::tick_remote"
+target = "horizon_client::game::remote::Game<'_>::tick_remote"
 kind = "HEAD"
 helper = "tick.rs"
 bindings = [
@@ -31,7 +31,7 @@ bindings = [
 
 [[injection]]
 id = "language"
-target = "horizon_client::game::interface::options::Game<'_>::load_language"
+target = "horizon_client::game::options::Game<'_>::load_language"
 kind = "HEAD"
 helper = "language.rs"
 bindings = [
@@ -41,7 +41,7 @@ bindings = [
 
 [[injection]]
 id = "options"
-target = "horizon_client::game::interface::options::Game<'_>::open_options_at"
+target = "horizon_client::game::options::Game<'_>::open_options_at"
 kind = "HEAD"
 helper = "options.rs"
 bindings = [
@@ -50,7 +50,7 @@ bindings = [
 
 [[injection]]
 id = "hud"
-target = "horizon_client::game::interface::extras::Game<'_>::draw_extras"
+target = "horizon_client::game::extras::Game<'_>::draw_extras"
 kind = "AFTER_CALL"
 selector = "self.native_render_gui_post"
 require = 1
@@ -65,7 +65,7 @@ bindings = [
 
 [[injection]]
 id = "name_tag"
-target = "horizon_client::game::interface::names::Game<'_>::styled_name_tag_quads"
+target = "horizon_client::game::names::Game<'_>::styled_name_tag_quads"
 kind = "HEAD"
 helper = "name_tag.rs"
 bindings = [
