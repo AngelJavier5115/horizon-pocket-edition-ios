@@ -166,19 +166,31 @@ def main() -> None:
     audio_text = audio_text.replace(
         "voice_chat::engine", "crate::voice_chat::engine"
     )
+    # Configure and activate iOS recording before CPAL starts the speaker stream.
+    # Starting output first can initialize RemoteIO with a playback-only session.
+    audio_text = audio_text.replace(
+        """    let (output, out_info) = match pick_device(host, &choice.1, false)""",
+        """    let microphone_permission =
+        horizon_gamecontroller::audio_session::request_microphone_permission();
+    let (output, out_info) = match pick_device(host, &choice.1, false)""",
+    )
+    if "let microphone_permission =" not in audio_text:
+        raise SystemExit("failed to configure the iOS microphone session before CPAL output startup")
     audio_text = audio_text.replace(
         """    let (input, in_info) = match pick_device(host, &choice.0, true)
         .ok_or_else(|| "no microphone".into())
         .and_then(|d| open_input(&d, mic.clone()))
     {""",
-        """    let (input, in_info) = match horizon_gamecontroller::audio_session::request_microphone_permission()
+        """    let (input, in_info) = match microphone_permission
         .and_then(|()| pick_device(host, &choice.0, true).ok_or_else(|| "no microphone".into()))
         .and_then(|d| open_input(&d, mic.clone()))
     {""",
     )
     if "request_microphone_permission()" not in audio_text:
         raise SystemExit("failed to request microphone permission before CPAL input enumeration")
-    if audio_text.index("request_microphone_permission()") > audio_text.index("pick_device(host, &choice.0, true)"):
+    if audio_text.index("request_microphone_permission()") > audio_text.index("let (output, out_info)"):
+        raise SystemExit("microphone session is configured after the CPAL output stream starts")
+    if audio_text.index("microphone_permission") > audio_text.index("pick_device(host, &choice.0, true)"):
         raise SystemExit("microphone permission gate is after CPAL input-device enumeration")
     # CPAL 0.16's iOS CoreAudio backend exposes F32; the failure is
     # in RemoteIO configuration/permission, not a missing PCM conversion.
