@@ -99,6 +99,16 @@ targets:
           else
             echo "warning: no $assets; run tools/ios_prepare.py first, or the setup can't prepare the game."
           fi
+          # Native code mods are compiled into the app and their checked manifests/assets live beside the executable.
+          native_mods="$root/.local/ios/horizon-native-mods"
+          if [ -d "$native_mods" ]; then
+            mkdir -p "$bundle/horizon-native-mods"
+            cp -R "$native_mods/." "$bundle/horizon-native-mods/"
+            echo "Horizon PE: bundled native mods $(ls "$native_mods" | tr '\n' ' ')"
+          else
+            echo "error: missing $native_mods; prepare JK Voice Chat before packaging."
+            exit 1
+          fi
     settings:
       base:
         INFOPLIST_FILE: GameInfo.plist
