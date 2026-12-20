@@ -102,7 +102,23 @@ mod ios {
             .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(30), |value| value.is_none())
             .map_err(|_| "waiting for microphone permission failed".to_string())?;
         match *result.0 {
-            Some(true) => Ok(()),
+            Some(true) => {
+                // CPAL's iOS CoreAudio backend cannot enumerate RemoteIO input
+                // formats until AVAudioSession is active. Configure the category
+                // before requesting permission, then activate only after consent.
+                let active: Bool = unsafe {
+                    msg_send![
+                        &*session,
+                        setActive: Bool::YES,
+                        error: std::ptr::null_mut::<*mut AnyObject>()
+                    ]
+                };
+                if active.as_bool() {
+                    Ok(())
+                } else {
+                    Err("iOS could not activate the microphone audio session".into())
+                }
+            }
             Some(false) => Err("microphone permission denied; enable it in iPhone Settings".into()),
             None => Err("timed out waiting for microphone permission".into()),
         }
