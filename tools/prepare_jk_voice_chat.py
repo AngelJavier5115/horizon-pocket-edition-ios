@@ -166,6 +166,33 @@ def main() -> None:
     audio_text = audio_text.replace(
         "voice_chat::engine", "crate::voice_chat::engine"
     )
+    # iOS/CoreAudio may expose microphone formats beyond the four common
+    # integer/float formats. Accept the additional CPAL scalar formats and
+    # convert them to/from the engine's normalized f32 samples.
+    audio_text = audio_text.replace(
+        "SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I32 | SampleFormat::U16",
+        "SampleFormat::F32 | SampleFormat::F64 | SampleFormat::I8 | SampleFormat::I16 | SampleFormat::I32 | SampleFormat::I64 | SampleFormat::U8 | SampleFormat::U16 | SampleFormat::U32 | SampleFormat::U64",
+    )
+    audio_text = audio_text.replace(
+        "        SampleFormat::F32 => input::<f32>(device, &config, mic, |v| v),\n",
+        "        SampleFormat::F32 => input::<f32>(device, &config, mic, |v| v),\n"
+        "        SampleFormat::F64 => input::<f64>(device, &config, mic, |v| v as f32),\n"
+        "        SampleFormat::I8 => input::<i8>(device, &config, mic, |v| v as f32 / 128.0),\n"
+        "        SampleFormat::I64 => input::<i64>(device, &config, mic, |v| (v as f64 / 9223372036854775808.0) as f32),\n"
+        "        SampleFormat::U8 => input::<u8>(device, &config, mic, |v| v as f32 / 128.0 - 1.0),\n"
+        "        SampleFormat::U32 => input::<u32>(device, &config, mic, |v| (v as f64 / 2147483648.0 - 1.0) as f32),\n"
+        "        SampleFormat::U64 => input::<u64>(device, &config, mic, |v| (v as f64 / 9223372036854775808.0 - 1.0) as f32),\n",
+    )
+    audio_text = audio_text.replace(
+        "        SampleFormat::F32 => output::<f32>(device, &config, mixer, |v| v),\n",
+        "        SampleFormat::F32 => output::<f32>(device, &config, mixer, |v| v),\n"
+        "        SampleFormat::F64 => output::<f64>(device, &config, mixer, |v| v as f64),\n"
+        "        SampleFormat::I8 => output::<i8>(device, &config, mixer, |v| (v * 127.0) as i8),\n"
+        "        SampleFormat::I64 => output::<i64>(device, &config, mixer, |v| (v as f64 * 9223372036854775807.0) as i64),\n"
+        "        SampleFormat::U8 => output::<u8>(device, &config, mixer, |v| ((v + 1.0) * 127.5) as u8),\n"
+        "        SampleFormat::U32 => output::<u32>(device, &config, mixer, |v| ((v as f64 + 1.0) * 2147483647.5) as u32),\n"
+        "        SampleFormat::U64 => output::<u64>(device, &config, mixer, |v| ((v as f64 + 1.0) * 9223372036854775807.5) as u64),\n",
+    )
     remote_audio = client / "src/game/network/remote/voicechat_audio.rs"
     remote_audio.parent.mkdir(parents=True, exist_ok=True)
     remote_audio.write_text(audio_text, encoding="utf-8")
