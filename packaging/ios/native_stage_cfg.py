@@ -86,14 +86,14 @@ def without_android(text: str) -> tuple[str, int]:
 
 def without_draw_extras_closure(text: str) -> str:
     """Inline the one local closure in draw_extras; horizon-mixins cannot parse its body."""
-    closure = "        let visible = |corner| !(self.debug && corner == Corner::TopLeft);\\n"
-    call = "            && visible(map_corner)\\n"
+    closure = "        let visible = |corner| !(self.debug && corner == Corner::TopLeft);\n"
+    call = "            && visible(map_corner)\n"
     if closure not in text and call not in text:
         return text
     if text.count(closure) != 1 or text.count(call) != 1:
         raise SystemExit("native_stage_cfg: draw_extras visibility closure changed; refusing an unsafe rewrite")
     return text.replace(closure, "", 1).replace(
-        call, "            && !(self.debug && map_corner == Corner::TopLeft)\\n", 1
+        call, "            && !(self.debug && map_corner == Corner::TopLeft)\n", 1
     )
 
 
@@ -143,12 +143,12 @@ def self_test() -> None:
     assert new.count(ANDROID) == 2 and "self.d();" in new and "fn only" in new
     assert without_android(new) == (new, 0)
     closure_fixture = (
-        "fn draw_extras(&mut self) {\\n"
-        "        let visible = |corner| !(self.debug && corner == Corner::TopLeft);\\n"
-        "        if visible(map_corner) {\\n"
-        "            self.draw();\\n"
-        "        }\\n"
-        "}\\n"
+        "fn draw_extras(&mut self) {\n"
+        "        let visible = |corner| !(self.debug && corner == Corner::TopLeft);\n"
+        "        if visible(map_corner) {\n"
+        "            self.draw();\n"
+        "        }\n"
+        "}\n"
     )
     flattened = without_draw_extras_closure(closure_fixture)
     assert "|corner|" not in flattened and "&& !(self.debug && map_corner == Corner::TopLeft)" in flattened
