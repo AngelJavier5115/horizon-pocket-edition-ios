@@ -94,12 +94,14 @@ def main() -> None:
         ),
         encoding="utf-8",
     )
-    (voice / "hooks.rs").write_text(
-        (work / "src/hooks.rs").read_text(encoding="utf-8").replace(
-            "crate::engine", "crate::voice_chat::engine"
-        ),
-        encoding="utf-8",
+    hooks_source = (work / "src/hooks.rs").read_text(encoding="utf-8")
+    hooks_source = hooks_source.replace(
+        "crate::engine", "crate::voice_chat::engine"
+    ).replace(
+        "#[mod_api::horizon_mod]",
+        "#[horizon_mod_api_macros::horizon_mod]",
     )
+    (voice / "hooks.rs").write_text(hooks_source, encoding="utf-8")
     (voice / "mod.rs").write_text(
         "//! JKearnsl Voice Chat 1.0.3 engine and native mod hooks.\n"
         "pub mod config;\n"
