@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Prepare JKearnsl Voice Chat 1.0.3 for the Horizon PE iOS source build.
+
+Run after packaging/ios/native_stage.sh. The native mixins are staged first; this
+step vendors the pinned engine/Opus source into horizon-client, wires the mod
+entry and copies its runtime manifest/assets into the iOS app bundle inputs.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = "https://github.com/JKearnsl/voice-chat.git"
+REVISION = "eb390a8cf75e2d23f7b0613fc473293d3dc49cb0"
+MOD = ROOT / "native-mods/voice_chat/mixins/voice_chat"
+
+
+def run(*args: str, cwd: Path | None = None) -> None:
+    print("+", " ".join(args), flush=True)
+    subprocess.run(args, cwd=cwd, check=True)
+
+
+def replace_once(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    if new in text:
+        return
+    if text.count(old) != 1:
+        raise SystemExit(f"{path}: expected exactly one insertion point: {old!r}")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def add_dependency(manifest: Path, line: str) -> None:
+    text = manifest.read_text(encoding="utf-8")
+    name = line.split("=", 1)[0].strip()
+    if re.search(rf"(?m)^{re.escape(name)}\s*=", text):
+        return
+    marker = "[dependencies]\n"
+    if marker not in text:
+        raise SystemExit(f"{manifest}: missing [dependencies]")
+    manifest.write_text(text.replace(marker, marker + line + "\n", 1), encoding="utf-8")
+
+
+def main() -> None:
+    work = ROOT / ".local/jk-voice-chat-upstream"
+    if work.exists():
+        shutil.rmtree(work)
+    work.parent.mkdir(parents=True, exist_ok=True)
+    run("git", "clone", "--filter=blob:none", "--no-checkout", UPSTREAM, str(work))
+    run("git", "checkout", "--detach", REVISION, cwd=work)
+
+    client = ROOT / "crates/horizon-client"
+    voice = client / "src/voice_chat"
+    if voice.exists():
+        shutil.rmtree(voice)
+    shutil.copytree(work / "src/engine", voice / "engine")
+    (voice / "config.rs").write_text(
+        (work / "src/config.rs").read_text(encoding="utf-8").replace(
+            "crate::engine", "crate::voice_chat::engine"
+        ),
+        encoding="utf-8",
+    )
+    (voice / "hooks.rs").write_text(
+        (work / "src/hooks.rs").read_text(encoding="utf-8").replace(
+            "crate::engine", "crate::voice_chat::engine"
+        ),
+        encoding="utf-8",
+    )
+    (voice / "mod.rs").write_text(
+        "//! JKearnsl Voice Chat 1.0.3 engine and native mod hooks.\n"
+        "pub mod config;\n"
+        "pub mod engine;\n"
+        'include!("hooks.rs");\n',
+        encoding="utf-8",
+    )
+
+    # The upstream engine's crate root is now horizon_client::voice_chat::engine.
+    for source in (voice / "engine").rglob("*.rs"):
+        text = source.read_text(encoding="utf-8")
+        source.write_text(
+            text.replace("crate::", "crate::voice_chat::engine::"),
+            encoding="utf-8",
+        )
+
+    # Opus is JK's bundled, pure-Rust implementation. Keep it as a normal workspace crate.
+    opus = ROOT / "crates/opus-rs"
+    if opus.exists():
+        shutil.rmtree(opus)
+    shutil.copytree(work / "src/opus-rs", opus)
+    root_manifest = ROOT / "Cargo.toml"
+    replace_once(
+        root_manifest,
+        '    "crates/horizon-mod-api",\n',
+        '    "crates/horizon-mod-api",\n    "crates/opus-rs",\n',
+    )
+
+    client_manifest = client / "Cargo.toml"
+    add_dependency(client_manifest, 'aes-gcm = "0.10"')
+    add_dependency(client_manifest, 'cpal = { version = "0.16.0", default-features = false }')
+    add_dependency(client_manifest, 'opus-rs = { path = "../opus-rs" }')
+    replace_once(
+        client / "src/lib.rs",
+        "pub mod game;\n",
+        "pub mod game;\n/// JKearnsl Voice Chat 1.0.3, built into the iOS game.\npub mod voice_chat;\n",
+    )
+
+    # The native module is injected into game::network::remote by native_stage.sh.
+    audio = work / "src/mixins/audio.rs"
+    audio_text = audio.read_text(encoding="utf-8").replace(
+        "voice_chat::engine", "crate::voice_chat::engine"
+    )
+    remote = client / "src/game/network/remote/voicechat_audio.rs"
+    remote.parent.mkdir(parents=True, exist_ok=True)
+    remote.write_text(audio_text, encoding="utf-8")
+
+    # Rewrite upstream helper paths for this fork's module layout and the embedded engine.
+    substitutions = {
+        "voice_chat::engine": "crate::voice_chat::engine",
+        "voice_chat::config": "crate::voice_chat::config",
+        "crate::game::remote::voicechat_audio": "crate::game::network::remote::voicechat_audio",
+    }
+    for helper in MOD.glob("*.rs"):
+        text = helper.read_text(encoding="utf-8")
+        for old, new in substitutions.items():
+            text = text.replace(old, new)
+        helper.write_text(text, encoding="utf-8")
+
+    # Runtime package: the app loads the checked manifest and the mod's translations/sprites.
+    package = ROOT / ".local/ios/horizon-native-mods/voice_chat"
+    if package.exists():
+        shutil.rmtree(package)
+    package.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(work / "horizon-mod.toml", package / "horizon-mod.toml")
+    if (work / "icon.png").is_file():
+        shutil.copy2(work / "icon.png", package / "icon.png")
+    if (work / "assets").is_dir():
+        shutil.copytree(work / "assets", package / "assets")
+    manifest = package / "horizon-mod.toml"
+    text = manifest.read_text(encoding="utf-8")
+    text = text.replace(
+        'file = "crates/horizon-client/src/game/network/remote/mod.rs"',
+        'file = "crates/horizon-client/src/game/network/remote/mod.rs"',
+    )
+    text = text.replace(
+        'file = "crates/horizon-client/src/game/modding/mods/mod.rs"',
+        'file = "crates/horizon-client/src/game/modding/mods/mod.rs"',
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    # This mod is compiled into the app; register its code entry and checked package.
+    built = ROOT / "crates/horizon-ios-game/src/built_mods.rs"
+    built.write_text(
+        '//! JKearnsl Voice Chat 1.0.3, compiled into this Horizon PE app.\n'
+        'static BUILT: &[mod_platform::__private::native::BuiltMod] = &[\n'
+        '    mod_platform::__private::native::BuiltMod {\n'
+        '        id: "voice_chat", version: "1.0.3", side: mod_platform::Side::Client,\n'
+        '    },\n'
+        '];\n\n'
+        'pub fn built() -> (\n'
+        '    Vec<mod_platform::ModEntry>,\n'
+        '    Vec<horizon_mod_host::SlotListener>,\n'
+        '    horizon_mod_package::runtime::Runtime,\n'
+        ') {\n'
+        '    let packages = std::env::current_exe()\n'
+        '        .map_err(|error| error.to_string())\n'
+        '        .and_then(|program| horizon_mod_package::runtime::Runtime::load(&program, BUILT)\n'
+        '            .map_err(|error| error.to_string()));\n'
+        '    match packages {\n'
+        '        Ok(packages) => (\n'
+        '            vec![mod_platform::ModEntry::new(\n'
+        '                "voice_chat", horizon_client::voice_chat::hooks(),\n'
+        '            )],\n'
+        '            Vec::new(), packages,\n'
+        '        ),\n'
+        '        Err(error) => {\n'
+        '            eprintln!("Horizon: JK Voice Chat package could not load: {error}");\n'
+        '            Default::default()\n'
+        '        }\n'
+        '    }\n'
+        '}\n',
+        encoding="utf-8",
+    )
+
+    print(f"JK Voice Chat {REVISION[:12]} prepared: engine, Opus, CPAL, hooks and runtime assets.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
