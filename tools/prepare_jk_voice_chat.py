@@ -115,13 +115,14 @@ def main() -> None:
         source_text = source.read_text(encoding="utf-8")
         # Preserve the upstream crate-root NAME reference while relocating the engine.
         # A plain crate:: prefix rewrite would otherwise produce engine::engine::NAME.
+        # Upstream crate::engine::NAME means the NAME constant in its
+        # engine module. After nesting the source under voice_chat::engine,
+        # the correct relocated path is crate::voice_chat::engine::NAME.
         source_text = source_text.replace(
-            "crate::engine::engine::", "__JK_VOICE_CHAT_ENGINE_NAME__"
+            "crate::engine::NAME", "crate::NAME"
         )
         source_text = source_text.replace(
             "crate::", "crate::voice_chat::engine::"
-        ).replace(
-            "__JK_VOICE_CHAT_ENGINE_NAME__", "crate::voice_chat::engine::"
         )
         source.write_text(source_text, encoding="utf-8")
     engine_root = voice / "engine/mod.rs"
