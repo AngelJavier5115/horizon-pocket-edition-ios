@@ -113,15 +113,17 @@ def main() -> None:
     # The upstream engine's crate root is now horizon_client::voice_chat::engine.
     for source in (voice / "engine").rglob("*.rs"):
         source_text = source.read_text(encoding="utf-8")
-        # The upstream settings module refers to engine::NAME from its crate root.
-        # Once nested under voice_chat::engine, there is no second engine module.
+        # Preserve the upstream crate-root NAME reference while relocating the engine.
+        # A plain crate:: prefix rewrite would otherwise produce engine::engine::NAME.
         source_text = source_text.replace(
-            "crate::engine::engine::", "crate::engine::"
+            "crate::engine::engine::", "__JK_VOICE_CHAT_ENGINE_NAME__"
         )
-        source.write_text(
-            source_text.replace("crate::", "crate::voice_chat::engine::"),
-            encoding="utf-8",
+        source_text = source_text.replace(
+            "crate::", "crate::voice_chat::engine::"
+        ).replace(
+            "__JK_VOICE_CHAT_ENGINE_NAME__", "crate::voice_chat::engine::"
         )
+        source.write_text(source_text, encoding="utf-8")
     engine_root = voice / "engine/mod.rs"
     engine_text = engine_root.read_text(encoding="utf-8").replace(
         'pub const ID: &str = env!("CARGO_PKG_NAME");',
