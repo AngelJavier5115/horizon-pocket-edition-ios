@@ -150,6 +150,10 @@ def main() -> None:
         shutil.rmtree(package)
     package.mkdir(parents=True, exist_ok=True)
     shutil.copy2(work / "horizon-mod.toml", package / "horizon-mod.toml")
+    shutil.copy2(work / "Cargo.toml", package / "Cargo.toml")
+    shutil.copytree(work / "src", package / "src")
+    if (work / "LICENSE").is_file():
+        shutil.copy2(work / "LICENSE", package / "LICENSE")
     if (work / "icon.png").is_file():
         shutil.copy2(work / "icon.png", package / "icon.png")
     if (work / "assets").is_dir():
@@ -160,10 +164,131 @@ def main() -> None:
         'file = "crates/horizon-client/src/game/network/remote/mod.rs"',
         'file = "crates/horizon-client/src/game/network/remote/mod.rs"',
     )
-    text = text.replace(
-        'horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"',
-        f'horizon = "{subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()}"',
+    horizon_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    mixins_revision = re.search(
+        r"(?m)^MIXINS_REV=([0-9a-f]{40})$",
+        (ROOT / "packaging/android/native_build.sh").read_text(encoding="utf-8"),
     )
+    if not mixins_revision:
+        raise SystemExit("could not find the pinned horizon-mixins revision")
+    text = re.sub(r'(?m)^horizon = "[0-9a-f]{40}"    text = text.replace(
+        'horizon_client::game::remote::Game',
+        'horizon_client::game::network::remote::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::options::Game',
+        'horizon_client::game::interface::options::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::extras::Game',
+        'horizon_client::game::interface::extras::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::names::Game',
+        'horizon_client::game::interface::names::Game',
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    # This mod is compiled into the app; register its code entry and checked package.
+    built = ROOT / "crates/horizon-ios-game/src/built_mods.rs"
+    built.write_text(
+        '//! JKearnsl Voice Chat 1.0.3, compiled into this Horizon PE app.\n'
+        'static BUILT: &[mod_platform::__private::native::BuiltMod] = &[\n'
+        '    mod_platform::__private::native::BuiltMod {\n'
+        '        id: "voice_chat", version: "1.0.3", side: mod_platform::Side::Client,\n'
+        '    },\n'
+        '];\n\n'
+        'pub fn built() -> (\n'
+        '    Vec<mod_platform::ModEntry>,\n'
+        '    Vec<horizon_mod_host::SlotListener>,\n'
+        '    horizon_mod_package::runtime::Runtime,\n'
+        ') {\n'
+        '    let packages = std::env::current_exe()\n'
+        '        .map_err(|error| error.to_string())\n'
+        '        .and_then(|program| horizon_mod_package::runtime::Runtime::load(&program, BUILT)\n'
+        '            .map_err(|error| error.to_string()));\n'
+        '    match packages {\n'
+        '        Ok(packages) => (\n'
+        '            vec![mod_platform::ModEntry::new(\n'
+        '                "voice_chat", horizon_client::voice_chat::hooks(),\n'
+        '            )],\n'
+        '            Vec::new(), packages,\n'
+        '        ),\n'
+        '        Err(error) => {\n'
+        '            eprintln!("Horizon: JK Voice Chat package could not load: {error}");\n'
+        '            Default::default()\n'
+        '        }\n'
+        '    }\n'
+        '}\n',
+        encoding="utf-8",
+    )
+
+    print(f"JK Voice Chat {REVISION[:12]} prepared: engine, Opus, CPAL, hooks and runtime assets.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
+,
+                  f'horizon = "{horizon_revision}"', text)
+    text = re.sub(r'(?m)^mixins = "[0-9a-f]{40}"    text = text.replace(
+        'horizon_client::game::remote::Game',
+        'horizon_client::game::network::remote::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::options::Game',
+        'horizon_client::game::interface::options::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::extras::Game',
+        'horizon_client::game::interface::extras::Game',
+    )
+    text = text.replace(
+        'horizon_client::game::names::Game',
+        'horizon_client::game::interface::names::Game',
+    )
+    manifest.write_text(text, encoding="utf-8")
+
+    # This mod is compiled into the app; register its code entry and checked package.
+    built = ROOT / "crates/horizon-ios-game/src/built_mods.rs"
+    built.write_text(
+        '//! JKearnsl Voice Chat 1.0.3, compiled into this Horizon PE app.\n'
+        'static BUILT: &[mod_platform::__private::native::BuiltMod] = &[\n'
+        '    mod_platform::__private::native::BuiltMod {\n'
+        '        id: "voice_chat", version: "1.0.3", side: mod_platform::Side::Client,\n'
+        '    },\n'
+        '];\n\n'
+        'pub fn built() -> (\n'
+        '    Vec<mod_platform::ModEntry>,\n'
+        '    Vec<horizon_mod_host::SlotListener>,\n'
+        '    horizon_mod_package::runtime::Runtime,\n'
+        ') {\n'
+        '    let packages = std::env::current_exe()\n'
+        '        .map_err(|error| error.to_string())\n'
+        '        .and_then(|program| horizon_mod_package::runtime::Runtime::load(&program, BUILT)\n'
+        '            .map_err(|error| error.to_string()));\n'
+        '    match packages {\n'
+        '        Ok(packages) => (\n'
+        '            vec![mod_platform::ModEntry::new(\n'
+        '                "voice_chat", horizon_client::voice_chat::hooks(),\n'
+        '            )],\n'
+        '            Vec::new(), packages,\n'
+        '        ),\n'
+        '        Err(error) => {\n'
+        '            eprintln!("Horizon: JK Voice Chat package could not load: {error}");\n'
+        '            Default::default()\n'
+        '        }\n'
+        '    }\n'
+        '}\n',
+        encoding="utf-8",
+    )
+
+    print(f"JK Voice Chat {REVISION[:12]} prepared: engine, Opus, CPAL, hooks and runtime assets.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
+,
+                  f'mixins = "{mixins_revision.group(1)}"', text)
     text = text.replace(
         'horizon_client::game::remote::Game',
         'horizon_client::game::network::remote::Game',
