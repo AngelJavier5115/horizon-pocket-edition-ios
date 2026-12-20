@@ -178,12 +178,8 @@ def main() -> None:
     )
     if "request_microphone_permission()" not in audio_text:
         raise SystemExit("failed to request microphone permission before CPAL input enumeration")
-    audio_text = audio_text.replace(
-        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\n    let name",
-        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {\n    horizon_gamecontroller::audio_session::request_microphone_permission()?;\n    let name",
-    )
-    if "request_microphone_permission()?" in audio_text:
-        raise SystemExit("permission request must not be deferred until after CPAL device selection")
+    if audio_text.index("request_microphone_permission()") > audio_text.index("pick_device(host, &choice.0, true)"):
+        raise SystemExit("microphone permission gate is after CPAL input-device enumeration")
     # CPAL 0.16's iOS CoreAudio backend exposes F32; the failure is
     # in RemoteIO configuration/permission, not a missing PCM conversion.
     audio_text = audio_text.replace(
