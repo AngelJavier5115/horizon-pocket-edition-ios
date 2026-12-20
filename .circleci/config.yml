@@ -4,7 +4,7 @@ jobs:
   build-jk-voice-chat-ipa:
     macos:
       xcode: "27.1.0"
-    resource_class: m4pro.large
+    resource_class: m4pro.medium
     working_directory: ~/project
     environment:
       IOS_TARGET: aarch64-apple-ios
