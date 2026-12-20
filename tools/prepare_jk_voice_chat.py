@@ -113,6 +113,11 @@ def main() -> None:
     # The upstream engine's crate root is now horizon_client::voice_chat::engine.
     for source in (voice / "engine").rglob("*.rs"):
         source_text = source.read_text(encoding="utf-8")
+        # The upstream settings module refers to engine::NAME from its crate root.
+        # Once nested under voice_chat::engine, there is no second engine module.
+        source_text = source_text.replace(
+            "crate::engine::engine::", "crate::engine::"
+        )
         source.write_text(
             source_text.replace("crate::", "crate::voice_chat::engine::"),
             encoding="utf-8",
