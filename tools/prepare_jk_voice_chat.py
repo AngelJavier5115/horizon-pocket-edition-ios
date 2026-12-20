@@ -72,8 +72,6 @@ def main() -> None:
     substitutions = {
         "voice_chat::engine": "crate::voice_chat::engine",
         "voice_chat::config": "crate::voice_chat::config",
-        "crate::game::remote::voicechat_audio":
-            "crate::game::network::remote::voicechat_audio",
     }
     for helper in MOD.glob("*.rs"):
         text = helper.read_text(encoding="utf-8")
@@ -200,17 +198,6 @@ def main() -> None:
         f'mixins = "{mixins_revision.group(1)}"',
         manifest_text,
     )
-    for old, new in {
-        "horizon_client::game::remote::Game":
-            "horizon_client::game::network::remote::Game",
-        "horizon_client::game::options::Game":
-            "horizon_client::game::interface::options::Game",
-        "horizon_client::game::extras::Game":
-            "horizon_client::game::interface::extras::Game",
-        "horizon_client::game::names::Game":
-            "horizon_client::game::interface::names::Game",
-    }.items():
-        manifest_text = manifest_text.replace(old, new)
     manifest.write_text(manifest_text, encoding="utf-8")
 
     # Register the compiled Hooks implementation and its adjacent native package.
