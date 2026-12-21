@@ -39,6 +39,15 @@ pub fn request_microphone_permission() -> Result<(), String> {
     }
 }
 
+/// Snapshot of the iOS recording session at the moment voice chat asks for input.
+/// Authorization can be granted even when the active route has no usable input.
+pub fn microphone_diagnostics() -> String {
+    #[cfg(target_os = "ios")]
+    { ios::microphone_diagnostics() }
+    #[cfg(not(target_os = "ios"))]
+    { "not running on iOS".to_owned() }
+}
+
 /// Lets other apps' sound play on while the game does. Called once, before the game opens its
 /// own sound. False where there is no session to set, or the system refused.
 pub fn play_beside_others() -> bool {
@@ -128,6 +137,28 @@ mod ios {
             Some(false) => Err("microphone permission denied; enable it in iPhone Settings".into()),
             None => Err("timed out waiting for microphone permission".into()),
         }
+    }
+
+    /// Read live AVAudioSession state immediately before CPAL enumerates RemoteIO.
+    pub fn microphone_diagnostics() -> String {
+        let session: Option<Retained<AnyObject>> =
+            unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
+        let Some(session) = session else {
+            return "AVAudioSession unavailable".to_owned();
+        };
+        let category: Retained<NSString> = unsafe { msg_send![&*session, category] };
+        let mode: Retained<NSString> = unsafe { msg_send![&*session, mode] };
+        let permission: isize = unsafe { msg_send![&*session, recordPermission] };
+        let input_available: Bool = unsafe { msg_send![&*session, isInputAvailable] };
+        let channels: usize = unsafe { msg_send![&*session, inputNumberOfChannels] };
+        let sample_rate: f64 = unsafe { msg_send![&*session, sampleRate] };
+        let route: Retained<AnyObject> = unsafe { msg_send![&*session, currentRoute] };
+        let route_description: Retained<NSString> = unsafe { msg_send![&*route, description] };
+        format!(
+            "category={} mode={} recordPermission={} inputAvailable={} inputChannels={} sampleRate={} currentRoute={}",
+            category.to_string(), mode.to_string(), permission,
+            input_available.as_bool(), channels, sample_rate, route_description.to_string(),
+        )
     }
 
     /// The "playback" category, which the ring switch does not silence, with the option to mix
