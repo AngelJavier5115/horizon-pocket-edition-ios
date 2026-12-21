@@ -68,6 +68,14 @@ jobs:
               echo "iOS AVAudioSession microphone permission bridge is missing"
               exit 1
             }
+            grep -q 'fn microphone_diagnostics()' crates/horizon-gamecontroller/src/audio_session.rs || {
+              echo "Live AVAudioSession diagnostics are missing"
+              exit 1
+            }
+            grep -q 'iOS-session=' "$generated_audio" || {
+              echo "Generated CPAL backend does not include the live iOS session snapshot"
+              exit 1
+            }
       - run:
           name: Compile Horizon PE and JK Voice Chat for iOS
           no_output_timeout: 30m
