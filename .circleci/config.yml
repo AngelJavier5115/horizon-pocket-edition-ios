@@ -60,6 +60,10 @@ jobs:
               echo "Microphone permission request is missing from the generated CPAL backend"
               exit 1
             }
+            grep -q 'activate_microphone_session()' "$generated_audio" || {
+              echo "PlayAndRecord reactivation is missing before CPAL microphone enumeration"
+              exit 1
+            }
             grep -q 'no usable microphone format; configs=' "$generated_audio" || {
               echo "Detailed CoreAudio microphone diagnostics are missing"
               exit 1

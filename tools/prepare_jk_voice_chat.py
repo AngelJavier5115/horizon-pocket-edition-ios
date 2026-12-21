@@ -177,8 +177,16 @@ def main() -> None:
     if "let microphone_permission =" not in audio_text:
         raise SystemExit("failed to configure the iOS microphone session before CPAL output startup")
     audio_text = audio_text.replace(
-        """    let (input, in_info) = match pick_device(host, &choice.0, true)
-        .ok_or_else(|| "no microphone".into())
+        """    // CPAL output startup may leave AVAudioSession in a playback-only state.
+    // Reassert PlayAndRecord here, immediately before input-device enumeration.
+    // This function is shared by initial startup and every audio restart/rescan.
+    let microphone_session =
+        horizon_gamecontroller::audio_session::activate_microphone_session();
+    let (input, in_info) = match microphone_session
+        .and_then(|diagnostics| {
+            eprintln!("voice_chat: iOS microphone session before CPAL input: {diagnostics}");
+            pick_device(host, &choice.0, true).ok_or_else(|| "no microphone".into())
+        })
         .and_then(|d| open_input(&d, mic.clone()))
     {""",
         """    let (input, in_info) = match microphone_permission
@@ -188,6 +196,10 @@ def main() -> None:
     )
     if "request_microphone_permission()" not in audio_text:
         raise SystemExit("failed to request microphone permission before CPAL input enumeration")
+    if "activate_microphone_session()" not in audio_text:
+        raise SystemExit("failed to reactivate PlayAndRecord after CPAL output startup")
+    if audio_text.index("activate_microphone_session()") > audio_text.index("pick_device(host, &choice.0, true)"):
+        raise SystemExit("microphone session is reactivated after CPAL input-device enumeration")
     if audio_text.index("request_microphone_permission()") > audio_text.index("let (output, out_info)"):
         raise SystemExit("microphone session is configured after the CPAL output stream starts")
     if audio_text.index("microphone_permission") > audio_text.index("pick_device(host, &choice.0, true)"):
