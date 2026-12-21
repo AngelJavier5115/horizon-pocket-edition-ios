@@ -19,6 +19,40 @@ pub fn ensure_installed() {
     INSTALL.call_once(|| install_backend(&BACKEND));
 }
 
+/// iOS: the audio session the microphone needs. cpal lists an input's formats only while the
+/// session is PlayAndRecord and active; the game's own session is Ambient, which has no input.
+/// Horizon's `audio_session` does the calls (permission, category, activation) and returns why
+/// when one fails. Every step is logged to stderr, which the diagnostics export keeps.
+#[cfg(target_os = "ios")]
+fn ios_prepare_microphone(stage: &str) {
+    use horizon_gamecontroller::audio_session as session;
+    if let Err(e) = session::request_microphone_permission() {
+        eprintln!("voice_chat: {stage}: {e}");
+        return;
+    }
+    if !session::voice_chat_beside_others() {
+        eprintln!("voice_chat: {stage}: could not set the PlayAndRecord category");
+    }
+    match session::activate_microphone_session() {
+        Ok(state) => eprintln!("voice_chat: {stage}: session ready: {state}"),
+        Err(e) => eprintln!("voice_chat: {stage}: {e}"),
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+fn ios_prepare_microphone(_stage: &str) {}
+
+/// The session's state for a log line when the microphone fails; empty off iOS.
+#[cfg(target_os = "ios")]
+fn ios_session_state() -> String {
+    horizon_gamecontroller::audio_session::microphone_diagnostics()
+}
+
+#[cfg(not(target_os = "ios"))]
+fn ios_session_state() -> String {
+    String::new()
+}
+
 struct CpalBackend;
 
 struct CpalAudio {
@@ -131,6 +165,8 @@ fn open_streams(
     mixer: &Arc<Mutex<Mixer>>,
     mic: &Arc<MicQueue>,
 ) -> (Option<Stream>, Option<Stream>, Devices) {
+    // The category first, so the speakers open in it too.
+    ios_prepare_microphone("before the speakers");
     let (output, out_info) = match pick_device(host, &choice.1, false)
         .ok_or_else(|| "no speakers".into())
         .and_then(|d| open_output(&d, mixer.clone()))
@@ -138,12 +174,18 @@ fn open_streams(
         Ok((stream, name)) => (Some(stream), Ok(name)),
         Err(e) => (None, Err(e)),
     };
+    // Opening the speakers can change the session (Horizon's note on audio_session.rs): set it
+    // again right before the microphone's formats are listed.
+    ios_prepare_microphone("before the microphone");
     let (input, in_info) = match pick_device(host, &choice.0, true)
         .ok_or_else(|| "no microphone".into())
         .and_then(|d| open_input(&d, mic.clone()))
     {
         Ok((stream, name)) => (Some(stream), Ok(name)),
-        Err(e) => (None, Err(e)),
+        Err(e) => {
+            eprintln!("voice_chat: microphone: {e}; {}", ios_session_state());
+            (None, Err(e))
+        }
     };
     (
         input,
