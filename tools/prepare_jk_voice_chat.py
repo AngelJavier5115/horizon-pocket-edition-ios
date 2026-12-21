@@ -176,21 +176,23 @@ def main() -> None:
     )
     if "let microphone_permission =" not in audio_text:
         raise SystemExit("failed to configure the iOS microphone session before CPAL output startup")
+    // CPAL output startup can alter the shared iOS audio session. Reapply
+    // PlayAndRecord only after the speaker stream has been opened, and before
+    // CPAL enumerates RemoteIO input formats. open_streams is also used for
+    // device restarts and rescans, so this covers those paths too.
     audio_text = audio_text.replace(
-        """    // CPAL output startup may leave AVAudioSession in a playback-only state.
-    // Reassert PlayAndRecord here, immediately before input-device enumeration.
-    // This function is shared by initial startup and every audio restart/rescan.
-    let microphone_session =
-        horizon_gamecontroller::audio_session::activate_microphone_session();
+        """    let (input, in_info) = match pick_device(host, &choice.0, true)
+        .ok_or_else(|| "no microphone".into())
+        .and_then(|d| open_input(&d, mic.clone()))
+    {""",
+        """    let microphone_session = microphone_permission.and_then(|()| {
+        horizon_gamecontroller::audio_session::activate_microphone_session()
+    });
     let (input, in_info) = match microphone_session
         .and_then(|diagnostics| {
             eprintln!("voice_chat: iOS microphone session before CPAL input: {diagnostics}");
             pick_device(host, &choice.0, true).ok_or_else(|| "no microphone".into())
         })
-        .and_then(|d| open_input(&d, mic.clone()))
-    {""",
-        """    let (input, in_info) = match microphone_permission
-        .and_then(|()| pick_device(host, &choice.0, true).ok_or_else(|| "no microphone".into()))
         .and_then(|d| open_input(&d, mic.clone()))
     {""",
     )
