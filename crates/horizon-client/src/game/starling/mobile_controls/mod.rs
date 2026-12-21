@@ -602,7 +602,9 @@ impl Game<'_> {
         {
             let want = self.mobile.controls.settings.sound_on_silent;
             // The app starts as the switch silences it: nothing to do until the player turns it on.
-            if (self.mobile.silent_applied.replace(want).is_some() || want)
+            let before = self.mobile.silent_applied.replace(want);
+            if before != Some(want)
+                && (before.is_some() || want)
                 && !horizon_gamecontroller::audio_session::play_with_silent_switch(want)
             {
                 log::warn!("Horizon: the audio session refused Sound on silent");
