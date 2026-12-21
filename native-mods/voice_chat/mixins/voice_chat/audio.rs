@@ -4,7 +4,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfig};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Once, mpsc};
+use std::sync::{Arc, Mutex, Once, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use voice_chat::engine::audio::{AudioBackend, AudioStream, Devices, MicQueue, install_backend};
 use voice_chat::engine::mix::{Mixer, Resampler};
@@ -12,30 +12,46 @@ use voice_chat::engine::opus::SAMPLE_RATE;
 
 type DeviceChoice = (Option<String>, Option<String>);
 
+/// A failed microphone is tried again this often, alone (the speakers are not reopened).
+const INPUT_RETRY: Duration = Duration::from_secs(15);
+/// How often the devices are compared with what is playing.
+const DEVICE_SCAN: Duration = Duration::from_secs(2);
+
+/// The first log line's clock: every `voice_chat:` line says how long since the mod started.
+static START: OnceLock<Instant> = OnceLock::new();
+
+fn log(message: &str) {
+    let start = START.get_or_init(Instant::now);
+    eprintln!("voice_chat +{}ms: {message}", start.elapsed().as_millis());
+}
+
 static BACKEND: CpalBackend = CpalBackend;
 
 pub fn ensure_installed() {
     static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| install_backend(&BACKEND));
+    INSTALL.call_once(|| {
+        START.get_or_init(Instant::now);
+        install_backend(&BACKEND);
+    });
 }
 
 /// iOS: the audio session the microphone needs. cpal lists an input's formats only while the
 /// session is PlayAndRecord and active; the game's own session is Ambient, which has no input.
 /// Horizon's `audio_session` does the calls (permission, category, activation) and returns why
-/// when one fails. Every step is logged to stderr, which the diagnostics export keeps.
+/// when one fails. Every step is logged, with its time.
 #[cfg(target_os = "ios")]
 fn ios_prepare_microphone(stage: &str) {
     use horizon_gamecontroller::audio_session as session;
     if let Err(e) = session::request_microphone_permission() {
-        eprintln!("voice_chat: {stage}: {e}");
+        log(&format!("{stage}: {e}"));
         return;
     }
     if !session::voice_chat_beside_others() {
-        eprintln!("voice_chat: {stage}: could not set the PlayAndRecord category");
+        log(&format!("{stage}: could not set the PlayAndRecord category"));
     }
     match session::activate_microphone_session() {
-        Ok(state) => eprintln!("voice_chat: {stage}: session ready: {state}"),
-        Err(e) => eprintln!("voice_chat: {stage}: {e}"),
+        Ok(state) => log(&format!("{stage}: session ready: {state}")),
+        Err(e) => log(&format!("{stage}: {e}")),
     }
 }
 
@@ -83,28 +99,46 @@ impl CpalAudio {
                     *devices.lock().unwrap() = active.clone();
                 }
                 let mut scanned = Instant::now();
+                // When the microphone was last tried: a failed one is tried again after INPUT_RETRY.
+                let mut tried = Instant::now();
                 while !flag.load(Ordering::Relaxed) {
                     let command = commands.recv_timeout(Duration::from_millis(50));
                     if matches!(command, Err(mpsc::RecvTimeoutError::Disconnected)) {
                         break;
                     }
-                    let restart = command.is_ok();
                     if let Ok(new) = command {
+                        // A new device chosen in the settings: both streams are opened again.
                         choice = new;
-                    }
-                    let scan = scanned.elapsed() >= Duration::from_secs(2);
-                    let rescan = scan && devices_changed(&host, &choice, &active);
-                    if restart || rescan {
                         drop(input);
                         drop(output);
                         mic.clear();
                         (input, output, active) = open_streams(&host, &choice, &mixer, &mic);
+                        tried = Instant::now();
                         if !flag.load(Ordering::Relaxed) {
                             *devices.lock().unwrap() = active.clone();
                         }
-                    }
-                    if restart || scan {
+                    } else if active.input.is_err() && tried.elapsed() >= INPUT_RETRY {
+                        // The microphone failed: only it is tried again; the speakers keep playing.
+                        let (stream, info) = open_input_stream(&host, &choice, &mic);
+                        input = stream;
+                        active.input = info;
+                        tried = Instant::now();
+                        if !flag.load(Ordering::Relaxed) {
+                            *devices.lock().unwrap() = active.clone();
+                        }
+                    } else if scanned.elapsed() >= DEVICE_SCAN {
                         scanned = Instant::now();
+                        if devices_changed(&host, &choice, &active) {
+                            drop(input);
+                            drop(output);
+                            mic.clear();
+                            (input, output, active) =
+                                open_streams(&host, &choice, &mixer, &mic);
+                            tried = Instant::now();
+                            if !flag.load(Ordering::Relaxed) {
+                                *devices.lock().unwrap() = active.clone();
+                            }
+                        }
                     }
                 }
                 drop(input);
@@ -165,8 +199,6 @@ fn open_streams(
     mixer: &Arc<Mutex<Mixer>>,
     mic: &Arc<MicQueue>,
 ) -> (Option<Stream>, Option<Stream>, Devices) {
-    // The category first, so the speakers open in it too.
-    ios_prepare_microphone("before the speakers");
     let (output, out_info) = match pick_device(host, &choice.1, false)
         .ok_or_else(|| "no speakers".into())
         .and_then(|d| open_output(&d, mixer.clone()))
@@ -174,19 +206,9 @@ fn open_streams(
         Ok((stream, name)) => (Some(stream), Ok(name)),
         Err(e) => (None, Err(e)),
     };
-    // Opening the speakers can change the session (Horizon's note on audio_session.rs): set it
-    // again right before the microphone's formats are listed.
-    ios_prepare_microphone("before the microphone");
-    let (input, in_info) = match pick_device(host, &choice.0, true)
-        .ok_or_else(|| "no microphone".into())
-        .and_then(|d| open_input(&d, mic.clone()))
-    {
-        Ok((stream, name)) => (Some(stream), Ok(name)),
-        Err(e) => {
-            eprintln!("voice_chat: microphone: {e}; {}", ios_session_state());
-            (None, Err(e))
-        }
-    };
+    // Opening the speakers can change the session (Horizon's note on audio_session.rs), so the
+    // microphone sets its session after them.
+    let (input, in_info) = open_input_stream(host, choice, mic);
     (
         input,
         output,
@@ -197,11 +219,36 @@ fn open_streams(
     )
 }
 
-fn devices_changed(host: &cpal::Host, choice: &DeviceChoice, active: &Devices) -> bool {
-    if active.input.is_err() || active.output.is_err() {
-        return true;
+/// The microphone alone: its session is set first, then its stream is opened.
+fn open_input_stream(
+    host: &cpal::Host,
+    choice: &DeviceChoice,
+    mic: &Arc<MicQueue>,
+) -> (Option<Stream>, Result<String, String>) {
+    ios_prepare_microphone("microphone");
+    match pick_device(host, &choice.0, true)
+        .ok_or_else(|| "no microphone".into())
+        .and_then(|d| open_input(&d, mic.clone()))
+    {
+        Ok((stream, name)) => (Some(stream), Ok(name)),
+        Err(e) => {
+            log(&format!(
+                "microphone: {e}; retrying in {}s; {}",
+                INPUT_RETRY.as_secs(),
+                ios_session_state()
+            ));
+            (None, Err(e))
+        }
     }
+}
+
+/// Whether the device playing is no longer the one chosen (or the one chosen came back). A device
+/// that failed is not a change here: it is tried again on its own timer.
+fn devices_changed(host: &cpal::Host, choice: &DeviceChoice, active: &Devices) -> bool {
     let changed = |requested: &Option<String>, input: bool, current: &Result<String, String>| {
+        let Ok(current) = current else {
+            return false;
+        };
         let names = if input {
             host.input_devices()
                 .ok()
@@ -211,17 +258,22 @@ fn devices_changed(host: &cpal::Host, choice: &DeviceChoice, active: &Devices) -
                 .ok()
                 .map(|devices| devices.filter_map(|d| d.name().ok()).collect::<Vec<_>>())
         };
-        let Some(names) = names else { return false };
-        if let Some(requested) = requested {
-            return !names.contains(requested);
+        let Some(names) = names else {
+            return false;
+        };
+        match requested {
+            // The chosen device came back while another plays, or went away while it played.
+            Some(wanted) => names.contains(wanted) != (current == wanted),
+            None => {
+                let default = if input {
+                    host.default_input_device()
+                } else {
+                    host.default_output_device()
+                }
+                .and_then(|d| d.name().ok());
+                default.as_deref() != Some(current.as_str())
+            }
         }
-        let default = if input {
-            host.default_input_device()
-        } else {
-            host.default_output_device()
-        }
-        .and_then(|d| d.name().ok());
-        current.as_ref().ok() != default.as_ref()
     };
     changed(&choice.0, true, &active.input) || changed(&choice.1, false, &active.output)
 }
@@ -357,7 +409,7 @@ fn output<T: SizedSample + Send + 'static>(
                     }
                 }
             },
-            |e| eprintln!("voice_chat: speaker error: {e}"),
+            |e| log(&format!("speaker error: {e}")),
             None,
         )
         .map_err(|e| e.to_string())
@@ -405,7 +457,7 @@ fn input<T: SizedSample + Send + 'static>(
                 }
                 mic.push(&mono);
             },
-            |e| eprintln!("voice_chat: microphone error: {e}"),
+            |e| log(&format!("microphone error: {e}")),
             None,
         )
         .map_err(|e| e.to_string())
