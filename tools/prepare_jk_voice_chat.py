@@ -229,8 +229,11 @@ def main() -> None:
         .join(", ");
     let supported = choose(configs, default_result.ok()).ok_or_else(|| {
         format!(
-            "no usable microphone format; configs=[{}]; enumeration={}; default={}",
-            config_info, configs_error, default_info
+            "no usable microphone format; configs=[{}]; enumeration={}; default={}; iOS-session=[{}]",
+            config_info,
+            configs_error,
+            default_info,
+            horizon_gamecontroller::audio_session::microphone_diagnostics()
         )
     })?;""",
     )
