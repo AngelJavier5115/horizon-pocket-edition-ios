@@ -12,8 +12,6 @@ use voice_chat::engine::opus::SAMPLE_RATE;
 
 type DeviceChoice = (Option<String>, Option<String>);
 
-/// A failed microphone is tried again this often, alone (the speakers are not reopened).
-const INPUT_RETRY: Duration = Duration::from_secs(15);
 /// How often the devices are compared with what is playing.
 const DEVICE_SCAN: Duration = Duration::from_secs(2);
 
@@ -99,8 +97,6 @@ impl CpalAudio {
                     *devices.lock().unwrap() = active.clone();
                 }
                 let mut scanned = Instant::now();
-                // When the microphone was last tried: a failed one is tried again after INPUT_RETRY.
-                let mut tried = Instant::now();
                 while !flag.load(Ordering::Relaxed) {
                     let command = commands.recv_timeout(Duration::from_millis(50));
                     if matches!(command, Err(mpsc::RecvTimeoutError::Disconnected)) {
@@ -113,16 +109,6 @@ impl CpalAudio {
                         drop(output);
                         mic.clear();
                         (input, output, active) = open_streams(&host, &choice, &mixer, &mic);
-                        tried = Instant::now();
-                        if !flag.load(Ordering::Relaxed) {
-                            *devices.lock().unwrap() = active.clone();
-                        }
-                    } else if active.input.is_err() && tried.elapsed() >= INPUT_RETRY {
-                        // The microphone failed: only it is tried again; the speakers keep playing.
-                        let (stream, info) = open_input_stream(&host, &choice, &mic);
-                        input = stream;
-                        active.input = info;
-                        tried = Instant::now();
                         if !flag.load(Ordering::Relaxed) {
                             *devices.lock().unwrap() = active.clone();
                         }
@@ -134,8 +120,7 @@ impl CpalAudio {
                             mic.clear();
                             (input, output, active) =
                                 open_streams(&host, &choice, &mixer, &mic);
-                            tried = Instant::now();
-                            if !flag.load(Ordering::Relaxed) {
+                                if !flag.load(Ordering::Relaxed) {
                                 *devices.lock().unwrap() = active.clone();
                             }
                         }
@@ -233,8 +218,7 @@ fn open_input_stream(
         Ok((stream, name)) => (Some(stream), Ok(name)),
         Err(e) => {
             log(&format!(
-                "microphone: {e}; retrying in {}s; {}",
-                INPUT_RETRY.as_secs(),
+                "microphone: {e}; automatic retries disabled; {}",
                 ios_session_state()
             ));
             (None, Err(e))

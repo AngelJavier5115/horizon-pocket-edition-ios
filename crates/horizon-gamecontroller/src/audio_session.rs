@@ -15,10 +15,14 @@
 /// Prepares iOS for Earshot's voice chat: microphone input and game audio, while
 /// letting other apps' audio continue. Call before the game opens its own sound.
 /// PlayAndRecord follows the iPhone's Silent switch: voice chat remains audible.
+#[track_caller]
 pub fn voice_chat_beside_others() -> bool {
     #[cfg(target_os = "ios")]
     {
-        ios::voice_chat_beside_others()
+        let caller = std::panic::Location::caller();
+        let success = ios::voice_chat_beside_others();
+        ios::log_session_change("voice_chat_beside_others", caller, success);
+        success
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -28,10 +32,14 @@ pub fn voice_chat_beside_others() -> bool {
 
 /// Requests iOS microphone authorization before CPAL queries the RemoteIO input unit.
 /// Call from the audio worker: the permission dialog can be handled by the main run loop.
+#[track_caller]
 pub fn request_microphone_permission() -> Result<(), String> {
     #[cfg(target_os = "ios")]
     {
-        ios::request_microphone_permission()
+        let caller = std::panic::Location::caller();
+        let result = ios::request_microphone_permission();
+        ios::log_session_change("request_microphone_permission", caller, result.is_ok());
+        result
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -43,10 +51,14 @@ pub fn request_microphone_permission() -> Result<(), String> {
 /// Reassert the recording-capable session after CPAL has opened playback.
 /// Some iOS audio-unit startup paths can change the session state; input
 /// enumeration must happen only after this second activation.
+#[track_caller]
 pub fn activate_microphone_session() -> Result<String, String> {
     #[cfg(target_os = "ios")]
     {
-        ios::activate_microphone_session()
+        let caller = std::panic::Location::caller();
+        let result = ios::activate_microphone_session();
+        ios::log_session_change("activate_microphone_session", caller, result.is_ok());
+        result
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -65,10 +77,14 @@ pub fn microphone_diagnostics() -> String {
 
 /// Lets other apps' sound play on while the game does. Called once, before the game opens its
 /// own sound. False where there is no session to set, or the system refused.
+#[track_caller]
 pub fn play_beside_others() -> bool {
     #[cfg(target_os = "ios")]
     {
-        ios::play_beside_others()
+        let caller = std::panic::Location::caller();
+        let success = ios::play_beside_others();
+        ios::log_session_change("play_beside_others", caller, success);
+        success
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -80,10 +96,19 @@ pub fn play_beside_others() -> bool {
 /// apps' ("Play sound on silent", on Options > Music & Sounds); off, as [`play_beside_others`] has
 /// it, the switch silences the game. False where there is no session to set, or the system
 /// refused.
+#[track_caller]
 pub fn play_with_silent_switch(on: bool) -> bool {
     #[cfg(target_os = "ios")]
     {
-        ios::play_with_silent_switch(on)
+        let caller = std::panic::Location::caller();
+        let success = ios::play_with_silent_switch(on);
+        let operation = if on {
+            "play_with_silent_switch(on=true)"
+        } else {
+            "play_with_silent_switch(on=false)"
+        };
+        ios::log_session_change(operation, caller, success);
+        success
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -96,6 +121,29 @@ pub fn play_with_silent_switch(on: bool) -> bool {
 mod ios {
     use objc2::{class, msg_send, rc::Retained, runtime::{AnyObject, Bool}};
     use objc2_foundation::NSString;
+    use std::panic::Location;
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    static AUDIO_SESSION_LOG_START: OnceLock<Instant> = OnceLock::new();
+
+    /// Logs the operation, its Rust call site, and the resulting live AVAudioSession state.
+    pub(super) fn log_session_change(
+        operation: &str,
+        caller: &'static Location<'static>,
+        success: bool,
+    ) {
+        let elapsed_ms = AUDIO_SESSION_LOG_START
+            .get_or_init(Instant::now)
+            .elapsed()
+            .as_millis();
+        eprintln!(
+            "Horizon audio_session +{elapsed_ms}ms: operation={operation} caller={}:{} success={success} iOS-session=[{}]",
+            caller.file(),
+            caller.line(),
+            microphone_diagnostics(),
+        );
+    }
 
     // AVAudioSession lives in AVFAudio.
     #[link(name = "AVFAudio", kind = "framework")]
