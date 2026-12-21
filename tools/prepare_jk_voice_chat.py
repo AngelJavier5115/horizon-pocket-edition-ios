@@ -176,10 +176,10 @@ def main() -> None:
     )
     if "let microphone_permission =" not in audio_text:
         raise SystemExit("failed to configure the iOS microphone session before CPAL output startup")
-    // CPAL output startup can alter the shared iOS audio session. Reapply
-    // PlayAndRecord only after the speaker stream has been opened, and before
-    // CPAL enumerates RemoteIO input formats. open_streams is also used for
-    // device restarts and rescans, so this covers those paths too.
+    # CPAL output startup can alter the shared iOS audio session. Reapply
+    # PlayAndRecord only after the speaker stream has been opened, and before
+    # CPAL enumerates RemoteIO input formats. open_streams is also used for
+    # device restarts and rescans, so this covers those paths too.
     audio_text = audio_text.replace(
         """    let (input, in_info) = match pick_device(host, &choice.0, true)
         .ok_or_else(|| "no microphone".into())
