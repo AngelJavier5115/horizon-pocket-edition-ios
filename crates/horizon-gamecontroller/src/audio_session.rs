@@ -39,6 +39,21 @@ pub fn request_microphone_permission() -> Result<(), String> {
     }
 }
 
+
+/// Reassert the recording-capable session after CPAL has opened playback.
+/// Some iOS audio-unit startup paths can change the session state; input
+/// enumeration must happen only after this second activation.
+pub fn activate_microphone_session() -> Result<String, String> {
+    #[cfg(target_os = "ios")]
+    {
+        ios::activate_microphone_session()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        Ok("not running on iOS".to_owned())
+    }
+}
+
 /// Snapshot of the iOS recording session at the moment voice chat asks for input.
 /// Authorization can be granted even when the active route has no usable input.
 pub fn microphone_diagnostics() -> String {
@@ -137,6 +152,36 @@ mod ios {
             Some(false) => Err("microphone permission denied; enable it in iPhone Settings".into()),
             None => Err("timed out waiting for microphone permission".into()),
         }
+    }
+
+    /// Reassert PlayAndRecord after output AudioUnit startup and activate it
+    /// immediately before CPAL enumerates the input device.
+    pub fn activate_microphone_session() -> Result<String, String> {
+        let session: Option<Retained<AnyObject>> =
+            unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
+        let Some(session) = session else {
+            return Err("AVAudioSession is unavailable after output startup".into());
+        };
+        if !voice_chat_beside_others() {
+            return Err(format!(
+                "iOS could not restore PlayAndRecord after output startup; iOS-session=[{}]",
+                microphone_diagnostics()
+            ));
+        }
+        let active: Bool = unsafe {
+            msg_send![
+                &*session,
+                setActive: Bool::YES,
+                error: std::ptr::null_mut::<*mut AnyObject>()
+            ]
+        };
+        if !active.as_bool() {
+            return Err(format!(
+                "iOS could not reactivate microphone session after output startup; iOS-session=[{}]",
+                microphone_diagnostics()
+            ));
+        }
+        Ok(microphone_diagnostics())
     }
 
     /// Read live AVAudioSession state immediately before CPAL enumerates RemoteIO.
