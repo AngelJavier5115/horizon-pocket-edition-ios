@@ -283,7 +283,12 @@ jobs:
           OLDER_MODS: ${{ inputs.older_mods }}
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
+          # Homebrew fails now and then on a fresh Mac ("files could not be checked inside the
+          # macOS sandbox"): asked again, before the whole build is lost to it.
+          for try in 1 2 3; do
+            command -v xcodegen >/dev/null && break
+            brew install xcodegen || sleep 15
+          done
           ( cd packaging/ios && xcodegen generate )
           HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonPE.xcodeproj \
             -target HorizonPE -configuration Release -sdk iphoneos -arch arm64 \
@@ -474,7 +479,12 @@ jobs:
           # The menu art and shader pack the app carries (no game tables: the game starts on
           # its installer, as on a phone before the game files are fetched).
           python3 tools/ios_prepare.py --art-only
-          command -v xcodegen >/dev/null || brew install xcodegen
+          # Homebrew fails now and then on a fresh Mac ("files could not be checked inside the
+          # macOS sandbox"): asked again, before the whole build is lost to it.
+          for try in 1 2 3; do
+            command -v xcodegen >/dev/null && break
+            brew install xcodegen || sleep 15
+          done
           ( cd packaging/ios && xcodegen generate )
           HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonPE.xcodeproj \
             -target HorizonPE -configuration Release -sdk iphonesimulator -arch arm64 \
