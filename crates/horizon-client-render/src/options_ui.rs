@@ -2613,9 +2613,8 @@ pub struct OptionsUi {
     data_pack_resources: std::path::PathBuf,
     /// Additional repository entries retained while the folder watcher refreshes.
     additional_data_pack_infos: Vec<crate::pack_screen::PackInfo>,
-    /// The folder's entries when its packs were listed, and when they were
-    /// last compared with it.
-    data_pack_stamp: (Vec<(String, Option<std::time::SystemTime>)>, Instant),
+    /// Notices packs added to it or removed (`PackSelectionScreen.Watcher`).
+    data_pack_watch: crate::datapack::Watch,
     /// A reload failure, dismissed before returning to the current page.
     pub resource_error: Option<String>,
     /// When the pack screen's search box took the focus (its cursor blink).
@@ -2822,7 +2821,7 @@ impl Default for OptionsUi {
             data_pack_dir: None,
             data_pack_resources: Default::default(),
             additional_data_pack_infos: Vec::new(),
-            data_pack_stamp: (Vec::new(), Instant::now()),
+            data_pack_watch: Default::default(),
             resource_error: None,
             pack_focus: Instant::now(),
             pack_reselected: false,
@@ -4047,7 +4046,7 @@ impl OptionsUi {
         self.additional_data_pack_infos = additional;
         self.data_pack_resources = resources;
         self.pack_selection = selected;
-        self.data_pack_stamp = (crate::datapack::folder_stamp(&dir), Instant::now());
+        self.data_pack_watch = crate::datapack::Watch::new(&dir);
         self.data_pack_dir = Some(dir);
     }
     /// `PackSelectionScreen.tick`'s watcher: once a second, the Data Packs
@@ -4057,13 +4056,7 @@ impl OptionsUi {
         let Some(dir) = &self.data_pack_dir else {
             return;
         };
-        if self.data_pack_stamp.1.elapsed().as_secs() < 1 {
-            return;
-        }
-        let stamp = crate::datapack::folder_stamp(dir);
-        let changed = stamp != self.data_pack_stamp.0;
-        self.data_pack_stamp = (stamp, Instant::now());
-        if !changed {
+        if !self.data_pack_watch.changed(dir) {
             return;
         }
         self.pack_infos = crate::datapack::screen_packs(dir, &self.data_pack_resources);
@@ -5739,7 +5732,7 @@ impl OptionsUi {
             match action {
                 crate::pack_screen::Action::Import(paths) => events.push(Event::ImportPacks(paths)),
                 crate::pack_screen::Action::OpenFolder => events.push(match &self.data_pack_dir {
-                    Some(dir) => Event::OpenDataPackFolder(dir.clone()),
+                    Some(dir) => Event::OpenDataPackFolder(crate::datapack::folder_to_open(dir)),
                     None => Event::OpenPackFolder,
                 }),
                 crate::pack_screen::Action::Done => events.extend(self.back(s)),

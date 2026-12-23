@@ -34,6 +34,8 @@ struct Params {
     // The scene's peak in units of paper white where Horizon lifts the world (hdr.rs
     // `SCENE_PEAK`), else 0: what the tone curve maps onto the display's peak (`tone_scale`).
     scene_peak: f32,
+    // 1 where the menu blur ran over this frame: what shows through the menus isn't `world`.
+    blurred: f32,
 };
 @group(0) @binding(2) var<uniform> params: Params;
 // Horizon's logo, 1 inside, 0 outside, for calibration's test pictures.
@@ -231,6 +233,19 @@ fn display(light: vec3<f32>, pos: vec4<f32>) -> vec4<f32> {
     return vec4(scrgb, 1.0);
 }
 
+// The colour `f` of a pixel the HUD covers by `c`, over the world `w` it was drawn on: the
+// world's share of it at the light the world shows beside the HUD, the HUD's own as drawn, both
+// in gamma, the space they were blended in (as `layered` puts the HUD over the light). Without
+// it the world went back to its SDR light under any HUD, so a see-through button was a dark
+// patch on a bright sky (issue 47). `min`: over the hand the frame holds less than `w`'s share.
+fn seen_through(f: vec3<f32>, w: vec4<f32>, c: f32) -> vec3<f32> {
+    let share = min(f, (1.0 - c) * w.rgb);
+    let drawn = pow(min(w.rgb, vec3(1.0)), vec3(2.2));
+    let shown = lit(w.rgb, w.a, true, true).light;
+    let gain = max(shown.r, max(shown.g, shown.b)) / max(max(drawn.r, max(drawn.g, drawn.b)), 1e-4);
+    return f + share * (pow(max(gain, 1.0), 1.0 / 2.2) - 1.0);
+}
+
 @fragment fn fs_hdr(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if calibrating(pos) {
         return calibration_picture(pos);
@@ -250,6 +265,9 @@ fn display(light: vec3<f32>, pos: vec4<f32>) -> vec4<f32> {
     let shows = params.world > 0.5 && params.peak > 1.0
         && (hand || (!covered && shows_world(f.rgb, w.rgb)));
     var light = lit(f.rgb, w.a, shows, true).light;
+    if ui > 0.0 && ui < 1.0 && params.world > 0.5 && params.peak > 1.0 && params.blurred < 0.5 && params.debug < 0.5 {
+        light = pow(seen_through(min(f.rgb, vec3(1.0)), w, ui), vec3(2.2));
+    }
     // The HUD and menus at their own brightness, by how much they cover, no brighter than the
     // peak (as `fs_hdr_layered`): UI Brightness can pass paper white.
     light = min(light * mix(1.0, params.ui, ui), vec3(params.peak));

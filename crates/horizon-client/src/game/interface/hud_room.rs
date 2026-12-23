@@ -13,6 +13,7 @@ use horizon_client::{boss_overlay, hud_layout, hud_overlays};
 /// scissors back into the full frame after drawing it.
 pub(super) struct HudArea {
     full: [f32; 2],
+    bleed: [f32; 4],
     origin: [f32; 2],
     first_vertex: usize,
     first_blend: usize,
@@ -22,18 +23,28 @@ impl HudArea {
     pub(super) fn begin(batch: &mut HudBatch, [left, top, right, bottom]: [f32; 4]) -> Self {
         let area = Self {
             full: [batch.width, batch.height],
+            bleed: batch.bleed,
             origin: [left, top],
             first_vertex: batch.vertices.len(),
             first_blend: batch.blends.len(),
         };
         batch.width -= left + right;
         batch.height -= top + bottom;
+        batch.bleed = [0.0; 4];
+        area
+    }
+
+    /// A menu's area: its backgrounds go on to the frame's edges (`HudBatch::bled`).
+    pub(super) fn begin_menu(batch: &mut HudBatch, insets: [f32; 4]) -> Self {
+        let area = Self::begin(batch, insets);
+        batch.bleed = insets;
         area
     }
 
     pub(super) fn finish(self, batch: &mut HudBatch) {
         let [x, y] = self.origin;
         [batch.width, batch.height] = self.full;
+        batch.bleed = self.bleed;
         if self.origin == [0.0; 2] {
             return;
         }
@@ -105,6 +116,38 @@ pub(super) fn hotbar_lift(zoom: f32) -> f32 {
     22.0 * (zoom - 1.0)
 }
 
+/// Horizon PE: how far the notch or the Dynamic Island reaches into `batch`'s view from its left,
+/// top, right and bottom, in GUI pixels: none with "Avoid camera cutout" off.
+fn housing(batch: &HudBatch, settings: &horizon_client::settings::Settings) -> [f32; 4] {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if settings.touch.avoid_cutout {
+        return crate::android::safe_insets().map(|px| px as f32 / batch.scale.max(1.0));
+    }
+    let _ = (batch, settings);
+    [0.0; 4]
+}
+
+/// A menu's margins in the frame `batch`: the player's own, and the camera housing's. `editing`:
+/// the sliders of the player's are open, and the page they are on stays where it is.
+pub(super) fn menu_margins(
+    batch: &HudBatch,
+    settings: &horizon_client::settings::Settings,
+    editing: bool,
+) -> [f32; 4] {
+    use horizon_client::android_display::{
+        DisplayOption as D, clear_of_housing, interface_safe_zone,
+    };
+    let phone = cfg!(any(target_os = "android", target_os = "ios"));
+    let margins = if editing || !phone {
+        [0; 2]
+    } else {
+        [D::InterfaceHorizontal, D::InterfaceVertical].map(|option| option.value(settings))
+    };
+    let size = [batch.width, batch.height];
+    let zone = interface_safe_zone(size, margins);
+    clear_of_housing(size, zone, housing(batch, settings))
+}
+
 impl Game<'_> {
     /// Horizon PE: how many times its size the hotbar is drawn (`TouchControls::fit_big_hotbar`).
     pub(super) fn hotbar_zoom(&self) -> f32 {
@@ -168,7 +211,7 @@ impl Game<'_> {
 
     pub(super) fn interface_area(&self, batch: &mut HudBatch) -> HudArea {
         let insets = self.interface_insets(batch);
-        HudArea::begin(batch, insets)
+        HudArea::begin_menu(batch, insets)
     }
 
     pub(super) fn draw_interface_overlays(&mut self, batch: &mut HudBatch) {
@@ -204,24 +247,10 @@ impl Game<'_> {
         {
             // Keep the editor in place while its sliders preview the menu bounds.
             let editing = self.screen == Screen::Options && self.ui.options.display_open();
-            return self.menu_margins(batch, editing);
+            return menu_margins(batch, &self.settings, editing);
         }
         let _ = batch;
         [0.0; 4]
-    }
-
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    fn menu_margins(&self, batch: &HudBatch, editing: bool) -> [f32; 4] {
-        use horizon_client::android_display::{DisplayOption as D, interface_safe_zone};
-        let margins = if editing {
-            [0; 2]
-        } else {
-            [
-                D::InterfaceHorizontal.value(&self.settings),
-                D::InterfaceVertical.value(&self.settings),
-            ]
-        };
-        interface_safe_zone([batch.width, batch.height], margins)
     }
 
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -279,7 +308,7 @@ impl Game<'_> {
     }
 
     pub(super) fn draw_performance_overlays(&mut self, batch: &mut HudBatch) {
-        let hud = self.hud_safe_insets(batch);
+        let hud = self.text_safe_insets(batch);
         #[cfg(any(target_os = "android", target_os = "ios"))]
         if self.title.is_some() || self.screen != Screen::Playing {
             // The compact counter sits below Back in the utility buttons' layout.
@@ -375,6 +404,17 @@ impl Game<'_> {
         }
     }
 
+    /// The HUD's margins for lines of text along the edges, F3 and the frame graph: clear of the
+    /// notch or the Dynamic Island too (issue 47), where the HUD itself stays in the middle.
+    pub(super) fn text_safe_insets(&self, batch: &HudBatch) -> [f32; 4] {
+        let zone = self.hud_safe_insets(batch);
+        horizon_client::android_display::beside_housing(
+            [batch.width, batch.height],
+            zone,
+            housing(batch, &self.settings),
+        )
+    }
+
     #[cfg(any(target_os = "android", target_os = "ios"))]
     fn draw_safe_zone(
         &self,
@@ -385,7 +425,7 @@ impl Game<'_> {
         let (margins, color) = match zone {
             SafeZone::Hud => (self.hud_safe_insets(batch), 0xffffffff),
             SafeZone::Interface => (
-                self.menu_margins(batch, false),
+                menu_margins(batch, &self.settings, false),
                 horizon_client::hud::rgba(188, 171, 255, 255),
             ),
             SafeZone::Buttons => (

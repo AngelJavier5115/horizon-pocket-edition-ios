@@ -9,6 +9,7 @@ use super::{
         MeleeAttack, NearestTarget, Panic, Prey, RandomLookAround, Stroll, TARGET, goal_clone,
         reduced,
     },
+    universal_anger::ResetUniversalAnger,
 };
 use horizon_core::geometry::trig::Mth;
 use horizon_core::{
@@ -102,6 +103,7 @@ pub fn register(m: &mut Mob) {
             false,
         ),
     );
+    m.ai.targets.add(8, ResetUniversalAnger::alerting_others());
 }
 /// `Parrot.registerGoals`: a tamed parrot sits when told to and follows its
 /// owner from five blocks away; it wanders to trees (`ParrotWanderGoal`) and
@@ -673,7 +675,7 @@ fn valid_player_target(w: &MobWorld) -> bool {
         && w.difficulty.id != 0
 }
 /// `NeutralMob.stopBeingAngry`.
-fn stop_being_angry(m: &mut Mob) {
+pub(super) fn stop_being_angry(m: &mut Mob) {
     stop_being_angry_with_world(m, None);
 }
 

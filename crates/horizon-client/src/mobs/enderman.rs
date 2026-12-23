@@ -8,6 +8,7 @@ use super::{
         Cx, Float, Goal, HurtByTarget, JUMP, LookAtPlayer, MOVE, MeleeAttack, NearestTarget,
         RandomLookAround, Stroll, TARGET, goal_clone, reduced,
     },
+    universal_anger::ResetUniversalAnger,
 };
 use crate::items::{BlockLootRoll, ItemStack};
 use horizon_core::{
@@ -41,6 +42,7 @@ pub fn register(m: &mut Mob) {
         3,
         NearestTarget::species(&[Species::Endermite], true).reach(),
     );
+    m.ai.targets.add(4, ResetUniversalAnger::default());
     m.set_malus(super::path::PathType::Water, -1.0);
 }
 /// Enderman.isBeingStaredBy: the player's look within a cone of 0.025 / distance

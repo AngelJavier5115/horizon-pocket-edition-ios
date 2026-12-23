@@ -224,6 +224,9 @@ pub struct Hdr {
     pub look: bool,
     /// Calibration's test picture while it runs.
     pub calibration: Option<Calibration>,
+    /// Whether the menu blur runs over this frame: the world `keep_world` kept is then not what
+    /// shows through the menus, so none of its light sources shine there.
+    pub blurred: bool,
 }
 
 pub(super) fn shader() -> String {
@@ -447,6 +450,7 @@ impl Hdr {
             lighting: true,
             look: true,
             calibration: None,
+            blurred: false,
         }
     }
 
@@ -1007,6 +1011,7 @@ impl Hdr {
         } else {
             0.0
         };
+        params[17] = f32::from(u8::from(self.blurred));
         params
     }
 
@@ -2203,6 +2208,86 @@ struct ReferenceParams { peak: f32, scene: f32, world: f32, debug: f32, share: v
                 );
             }
         }
+    }
+
+    /// Issue 47: on the frame without the HUD's layer, a see-through button keeps the light of
+    /// the world behind it instead of darkening it to SDR; the opaque HUD and a blurred menu's
+    /// background stay as drawn.
+    #[test]
+    fn the_world_keeps_its_light_through_a_see_through_hud() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = gpu() else {
+            return;
+        };
+        let mut hdr = Hdr::with_debug(&device, &queue, F::Rgba8Unorm, Output::ScRgb, false, None);
+        (hdr.paper_white, hdr.peak) = (200.0, 1000.0);
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: Output::ScRgb.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        // The nits of a grey world `w` with the mark `mark` (0.76: in full HDR lighting; 0: the
+        // brightest light source; 1: none) under a HUD of the grey `hud` at `c`.
+        let mut nits = |w: f64, mark: f64, hud: f64, c: f64, blurred: bool| {
+            hdr.blurred = blurred;
+            let frame = hdr.frame(&device, [1, 1]);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            fill(&mut encoder, &frame, [w, w, w, mark]);
+            hdr.keep_world(&mut encoder, None);
+            if c > 0.0 {
+                let f = hud * c + w * (1.0 - c);
+                fill(&mut encoder, &frame, [f, f, f, c]);
+            }
+            hdr.present(&queue, &mut encoder, &target, true, None);
+            f64::from(texel(&device, &queue, encoder, &target)[0]) * 80.0
+        };
+        let near = |got: f64, want: f64, what: &str| {
+            assert!(
+                (got - want).abs() < 0.03 * want + 0.5,
+                "{what}: {got}, not {want}"
+            );
+        };
+        // Blended in gamma, as the HUD is: light `l` under grey `hud` at `c`.
+        let over = |l: f64, hud: f64, c: f64| {
+            let g = |nits: f64| (nits / 200.0).powf(1.0 / 2.2);
+            200.0 * (hud * c + g(l) * (1.0 - c)).powf(2.2)
+        };
+        for mark in [0.76, 0.0] {
+            let sky = nits(0.8, mark, 0.0, 0.0, false);
+            let sdr = 200.0 * 0.8f64.powf(2.2);
+            assert!(sky > 1.5 * sdr, "the world is lifted: {sky} over {sdr}");
+            for (hud, c) in [(0.0, 0.25), (1.0, 0.2), (0.5, 0.5), (0.0, 0.02)] {
+                let what = format!("mark {mark}, a {hud} plate at {c}");
+                near(nits(0.8, mark, hud, c, false), over(sky, hud, c), &what);
+            }
+            // Text and opaque buttons are as drawn.
+            near(
+                nits(0.8, mark, 0.6, 1.0, false),
+                200.0 * 0.6f64.powf(2.2),
+                "opaque",
+            );
+            // Behind a blurred menu nothing shines.
+            near(
+                nits(0.8, mark, 0.0, 0.25, true),
+                over(sdr, 0.0, 0.25),
+                "blurred",
+            );
+        }
+        // A world without a mark is as without HDR, plate or not.
+        near(
+            nits(0.8, 1.0, 0.0, 0.25, false),
+            200.0 * 0.6f64.powf(2.2),
+            "unmarked",
+        );
     }
 
     #[test]

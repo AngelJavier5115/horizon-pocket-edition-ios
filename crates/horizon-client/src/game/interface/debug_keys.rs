@@ -328,7 +328,7 @@ impl Game<'_> {
             return;
         }
         let now = Instant::now();
-        let margins = self.hud_safe_insets(batch);
+        let margins = self.text_safe_insets(batch);
         let area = super::hud_room::HudArea::begin(batch, margins);
         let safe_size = std::array::from_fn(|i| {
             size[i].saturating_sub(((margins[i] + margins[i + 2]) * batch.scale) as u32)

@@ -8682,9 +8682,8 @@ impl Renderer {
         let target_texture = match (&surface_frame, &mut self.hdr) {
             _ if let Some((real, _)) = &fg_frames => real.clone(),
             (_, Some(hdr)) => hdr.frame(&self.device, size),
-            // A screenshot of a swapchain without COPY_SRC (OpenGL), and a 16-bit frame
-            // with HDR off, draw into a texture of their own, then onto the swapchain or
-            // the offscreen target.
+            // A screenshot of a swapchain without COPY_SRC (OpenGL), and a 16-bit frame with HDR
+            // off, draw into a texture of their own, then onto the swapchain or offscreen target.
             (f, None) => {
                 let image = match f {
                     Some(f) => f.texture.clone(),
@@ -8767,6 +8766,7 @@ impl Renderer {
         let hdr_lighting = self.shader_pack_kind().is_none();
         if let Some(hdr) = &mut self.hdr {
             hdr.lighting = hdr_lighting && hdr.look;
+            hdr.blurred = frame.menu_blur.is_some();
         }
         let hdr_gain = no_pack_hdr_gain(
             self.hdr.as_ref().is_some_and(|h| h.layered()),

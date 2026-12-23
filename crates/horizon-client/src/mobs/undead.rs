@@ -9,6 +9,7 @@ use super::{
     },
     path::Path,
     spear_use::SpearUse,
+    universal_anger::ResetUniversalAnger,
     villager_brain::{
         closer_to_center, occupied_pois_in_range, others_tickets, sections_to_village,
         village_sections,
@@ -92,6 +93,7 @@ pub fn register(m: &mut Mob) {
                     .interval(10)
                     .when(super::tame::angry_at_player),
             );
+            t.add(3, ResetUniversalAnger::alerting_others());
         }
         S::Drowned => {
             // Zombie.registerGoals, then Drowned.addBehaviourGoals.

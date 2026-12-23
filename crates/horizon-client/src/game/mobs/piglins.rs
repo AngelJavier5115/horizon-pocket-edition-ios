@@ -18,6 +18,24 @@ use horizon_client::{
 use horizon_core::{geometry::Vec3, random::RandomSource};
 
 impl Game<'_> {
+    /// The player `Who::Player` names in an event of `mob`'s: the guest it is after, else the one
+    /// acting now.
+    pub(in crate::game) fn mob_event_player(&self, mob: u32) -> Option<u32> {
+        self.lan
+            .as_ref()
+            .and_then(|host| host.mob_players.get(&mob).copied())
+            .or(self.lan_acting)
+    }
+    /// `MobEvent::UniversalAnger`: `forgetCurrentTargetAndRefreshUniversalAnger` on a mob near the
+    /// one a player hit.
+    pub(in crate::game) fn refresh_universal_anger(&mut self, id: u32) {
+        self.set_event_ai_target(id, None, None);
+        let game_time = self.world.game_time;
+        if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
+            horizon_client::mobs::universal_anger::refresh(m, game_time);
+        }
+    }
+
     /// `ZombifiedPiglin.alertOthers`: keep the source's player binding and
     /// refuse recipients that already have a target or are allied to it.
     pub(in crate::game) fn piglin_alert_target(
@@ -30,11 +48,7 @@ impl Game<'_> {
             source,
             target,
         } = alert;
-        let player = self
-            .lan
-            .as_ref()
-            .and_then(|host| host.mob_players.get(&source).copied())
-            .or(self.lan_acting);
+        let player = self.mob_event_player(source);
         let target_team = match target {
             Who::Mob(id) => self.mob_team(id),
             Who::Player => match player {

@@ -8,6 +8,7 @@ use super::{
         Cx, Goal, HurtByTarget, LOOK, LookAtPlayer, MOVE, MeleeAttack, NearestTarget, Prey,
         RandomLookAround, Stroll, goal_clone, reduced,
     },
+    universal_anger::ResetUniversalAnger,
     villager_brain::{
         closest_section, occupied_pois_in_range, others_tickets, sections_to_village,
         village_sections,
@@ -19,41 +20,6 @@ use horizon_core::{geometry::Vec3, random::RandomSource};
 /// `Enemy` monsters an iron golem goes after (never creepers).
 pub(super) fn golem_prey(s: &super::Seen) -> bool {
     s.hostile && s.species != Species::Creeper
-}
-/// `ResetUniversalAngerTargetGoal` with `alertOthersOfSameType` false (the
-/// iron golem's): with the `universal_anger` rule on, a golem whose latest
-/// attacker is a player, hit after the one it last handled, forgets its
-/// target and starts its anger timer over.
-#[derive(Clone, Debug, Default)]
-pub struct ResetUniversalAnger {
-    /// `lastHurtByPlayerTimestamp`.
-    timestamp: i32,
-}
-impl Goal for ResetUniversalAnger {
-    goal_clone!();
-    fn name(&self) -> &'static str {
-        "ResetUniversalAngerTargetGoal"
-    }
-    fn flags(&self) -> u8 {
-        0
-    }
-    /// The rule and `wasHurtByPlayer`.
-    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        cx.w.universal_anger
-            && m.ai.last_hurt_by == Some(Who::Player)
-            && m.ai.last_hurt_by_time > self.timestamp
-    }
-    /// `NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger`:
-    /// `stopBeingAngry`, then `startPersistentAngerTimer`.
-    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        self.timestamp = m.ai.last_hurt_by_time;
-        // setLastHurtByMob(null) also stamps the time.
-        m.ai.forget_hurt_by(m.age as i32);
-        m.set_ai_target(cx.w, None);
-        m.extra.angry_at = None;
-        // `TimeUtil.rangeOfSeconds(20, 39)`.
-        m.extra.anger = 400 + m.random.next_int_bound(381).unwrap_or(0);
-    }
 }
 /// `IronGolem.registerGoals`.
 pub fn register_iron(m: &mut Mob) {
@@ -949,46 +915,6 @@ mod tests {
                 "the spot is toward the target"
             );
         });
-    }
-
-    /// `ResetUniversalAngerTargetGoal`: with the rule on, a golem hurt by a
-    /// player forgets its target once and not again until hurt again; with
-    /// the rule off it does nothing.
-    #[test]
-    fn a_golem_hurt_by_a_player_forgets_its_target_once_under_universal_anger() {
-        for rule in [true, false] {
-            with_test_world(&[], |w, _| {
-                let mut w = w.clone();
-                w.universal_anger = rule;
-                let mut golem = mob(1, Species::IronGolem, Vec3::new(0.5, 64.0, 0.5));
-                golem.age = 50;
-                golem.ai.target = Some(Who::Mob(2));
-                golem.extra.anger = 5;
-                golem.ai.last_hurt_by = Some(Who::Player);
-                golem.ai.last_hurt_by_time = 10;
-                let mut goal = ResetUniversalAnger::default();
-                let mut events = Vec::new();
-                let mut test_level = crate::health::TestLevel::new(0);
-                let mut cx = Cx {
-                    w: &w,
-                    level: &mut test_level.level(),
-                    events: &mut events,
-                };
-                assert_eq!(goal.can_use(&mut golem, &mut cx), rule);
-                if !rule {
-                    return;
-                }
-                goal.start(&mut golem, &mut cx);
-                assert_eq!(golem.ai.target, None);
-                assert_eq!(golem.ai.last_hurt_by, None);
-                assert!((400..=780).contains(&golem.extra.anger));
-                assert!(!goal.can_use(&mut golem, &mut cx), "not again");
-                // Hurt again: a newer hit by the player.
-                golem.ai.last_hurt_by = Some(Who::Player);
-                golem.ai.last_hurt_by_time = 60;
-                assert!(goal.can_use(&mut golem, &mut cx));
-            });
-        }
     }
 
     /// The golems' target predicates test `instanceof Enemy`: the zombie

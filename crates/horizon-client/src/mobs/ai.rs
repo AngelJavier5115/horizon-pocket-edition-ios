@@ -3702,8 +3702,8 @@ pub fn ate(m: &mut Mob, events: &mut Vec<MobEvent>) {
 pub fn forgives_dead_player(m: &Mob) -> bool {
     match m.species() {
         Species::Bee => super::bee::get(m).and_then(|bee| bee.angry_at) == Some(Who::Player),
-        Species::PolarBear => m.extra.flag2,
-        Species::Enderman | Species::ZombifiedPiglin => m.ai.target == Some(Who::Player),
+        // These hold the player as their target before the anger names them.
+        Species::Enderman | Species::ZombifiedPiglin if m.ai.target == Some(Who::Player) => true,
         _ => m.extra.angry_at == Some(Who::Player),
     }
 }
@@ -3725,16 +3725,12 @@ pub fn forgive_dead_player_with_change(m: &mut Mob, change: super::TargetChange)
 pub fn forgive_dead_player(m: &mut Mob) {
     match m.species() {
         Species::Bee => super::bee::forgive_dead_player(m),
-        Species::PolarBear => super::polar_bear::forgive_dead_player(m),
-        // The enderman's and zombified piglin's persistent anger is the
-        // target they hold (the stare goal, the hurt-by path): vanilla's
-        // `NeutralMob.playerDied` ends it through `stopBeingAngry` when it
-        // is the player who died, the last hurt by with it.
-        Species::Enderman | Species::ZombifiedPiglin => {
-            if m.ai.target == Some(Who::Player) {
-                m.ai.forget_hurt_by(m.age as i32);
-                m.ai.target = None;
-            }
+        // The enderman and zombified piglin can hold the player as their target (the stare
+        // goal, the hurt-by path) before their anger names them. `NeutralMob.playerDied` ends
+        // it through `stopBeingAngry`: the target, the last hurt by, and the anger, which would
+        // otherwise find the player again after the respawn.
+        Species::Enderman | Species::ZombifiedPiglin if forgives_dead_player(m) => {
+            super::tame::stop_being_angry(m);
         }
         // The iron golem keeps its anger's target as a wolf does
         // (`tame::update_persistent_anger`): `playerDied` ends the anger at
@@ -5728,6 +5724,19 @@ mod forgiveness_tests {
             forgive_dead_player(&mut m);
             assert_eq!(m.ai.target, None, "{species:?}");
             assert_eq!(m.ai.last_hurt_by, None, "{species:?}");
+            // The anger that outlasts the target ends too, or they are after the player again
+            // at the respawn.
+            for target in [Some(Who::Player), None] {
+                let mut m = mob(species);
+                m.ai.target = target;
+                m.extra.angry_at = Some(Who::Player);
+                m.extra.anger = 300;
+                assert!(forgives_dead_player(&m), "{species:?} {target:?}");
+                forgive_dead_player(&mut m);
+                assert_eq!(m.ai.target, None, "{species:?} {target:?}");
+                assert_eq!(m.extra.angry_at, None, "{species:?} {target:?}");
+                assert_eq!(m.extra.anger, 0, "{species:?} {target:?}");
+            }
             // Anger at something else is not the dying player's to end.
             let mut m = mob(species);
             m.ai.target = Some(Who::Mob(7));

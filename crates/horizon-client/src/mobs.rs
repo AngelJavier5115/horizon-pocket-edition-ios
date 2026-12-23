@@ -111,6 +111,7 @@ pub mod transport_items;
 pub mod trial_spawner;
 pub mod turtle;
 pub mod undead;
+pub mod universal_anger;
 pub mod vex;
 pub mod villager;
 pub mod villager_brain;
@@ -1211,8 +1212,7 @@ pub struct Extra {
     /// The sniffer's and the ghastling's brain.
     pub animal_brain: Option<Box<animal_brain::Brain>>,
     pub axolotl: axolotl::Animation,
-    /// The mob or boat this one rides, and the mob riding it (`getVehicle`,
-    /// `getFirstPassenger`).
+    /// The mob or boat this one rides, and the mob riding it (`getVehicle`, `getFirstPassenger`).
     pub mount: Option<u32>,
     pub rider: Option<u32>,
     /// This rider's place in its vehicle's `getPassengers`, beside `Guest.vehicle_order`: the
@@ -1538,8 +1538,7 @@ pub struct Mob {
     /// (`Entity.saveWithoutId` omits it) and no mob tick rewrites it except a
     /// vex, which sets it only for the length of its own tick.
     pub no_physics: bool,
-    /// `Entity.mainSupportingBlockPos`: the block it stood on after its last
-    /// move.
+    /// `Entity.mainSupportingBlockPos`: the block it stood on after its last move.
     pub supporting: Option<[i32; 3]>,
     /// The block under the mob's feet by name (`minecraft:grass_block`), kept for the
     /// packs' random-model rules (`rule_index`); `None` without rules or off the ground.
@@ -2066,6 +2065,7 @@ pub enum MobEvent {
         target: Who,
     },
     PiglinAlertTarget(undead::PiglinAlert),
+    UniversalAnger(universal_anger::Alert),
     /// `HoglinAi.broadcastAttackTarget`: receiver and source player connection.
     HoglinAttackTarget {
         mob: u32,

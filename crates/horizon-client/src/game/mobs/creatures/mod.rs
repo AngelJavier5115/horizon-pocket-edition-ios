@@ -2838,13 +2838,10 @@ impl Game<'_> {
                     }
                 }
                 MobEvent::SetTarget { mob, target } => {
-                    let player = self
-                        .lan
-                        .as_ref()
-                        .and_then(|host| host.mob_players.get(&mob).copied())
-                        .or(self.lan_acting);
+                    let player = self.mob_event_player(mob);
                     self.set_event_ai_target(mob, Some(target), player);
                 }
+                MobEvent::UniversalAnger(alert) => self.refresh_universal_anger(alert.mob),
                 MobEvent::PiglinAlertTarget(alert) => self.piglin_alert_target(alert),
                 MobEvent::HoglinAttackTarget {
                     mob,
@@ -2858,11 +2855,7 @@ impl Game<'_> {
                         acquire = m.ai.target.is_none();
                     }
                     if acquire {
-                        let player = self
-                            .lan
-                            .as_ref()
-                            .and_then(|host| host.mob_players.get(&mob).copied())
-                            .or(self.lan_acting);
+                        let player = self.mob_event_player(mob);
                         self.set_event_ai_target(mob, Some(Who::Mob(target)), player);
                     }
                 }

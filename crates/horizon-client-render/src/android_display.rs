@@ -153,9 +153,88 @@ pub fn interface_safe_zone(size: [f32; 2], percentages: [i32; 2]) -> [f32; 4] {
     [x, y, x, y]
 }
 
+/// `zone` (left, top, right, bottom, in GUI pixels) with a menu clear of the camera housing, the
+/// notch or the Dynamic Island, which reaches `housing` in from each edge. Its left and right
+/// are alike, as iOS insets a landscape app, so what a menu centres stays in the middle of the
+/// screen. A small window keeps room for vanilla's 320 by 240 menus first.
+pub fn clear_of_housing(size: [f32; 2], zone: [f32; 4], housing: [f32; 4]) -> [f32; 4] {
+    let [left, top, right, bottom] = housing.map(|v| if v.is_finite() { v.ceil() } else { 0.0 });
+    let spare = |axis: usize| (size[axis] - [320.0, 240.0][axis]).floor().max(0.0);
+    let side = left.max(right).min((spare(0) / 2.0).floor());
+    let [zone_left, zone_top, zone_right, zone_bottom] = zone;
+    let zone_top = zone_top.max(top.min((spare(1) - zone_bottom).max(0.0)));
+    let zone_bottom = zone_bottom.max(bottom.min((spare(1) - zone_top).max(0.0)));
+    [
+        zone_left.max(side),
+        zone_top,
+        zone_right.max(side),
+        zone_bottom,
+    ]
+}
+
+/// `zone` with lines of text (F3, the frame graph) clear of the camera housing: moved only at
+/// the edge it is on, and by no more than a quarter of the view.
+pub fn beside_housing(size: [f32; 2], zone: [f32; 4], housing: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|side| {
+        let inset = housing[side];
+        let inset = if inset.is_finite() { inset.ceil() } else { 0.0 };
+        zone[side].max(inset.min((size[side % 2] / 4.0).floor()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 47: an iPhone 12 Pro Max on its side, 47 points of notch on the left.
+    #[test]
+    fn a_menu_clears_the_notch_and_stays_in_the_middle() {
+        let size = [556.0, 257.0];
+        let notch = [28.2, 0.0, 0.0, 0.0];
+        assert_eq!(
+            clear_of_housing(size, [0.0; 4], notch),
+            [29.0, 0.0, 29.0, 0.0]
+        );
+        assert_eq!(
+            clear_of_housing(size, [0.0; 4], [0.0, 0.0, 28.2, 0.0]),
+            [29.0, 0.0, 29.0, 0.0],
+            "turned the other way round"
+        );
+        // The player's own margins, where they are wider.
+        assert_eq!(
+            clear_of_housing(size, [56.0, 8.0, 56.0, 8.0], notch),
+            [56.0, 8.0, 56.0, 8.0]
+        );
+        // Upright, the notch is at the top.
+        assert_eq!(
+            clear_of_housing([428.0, 926.0], [0.0; 4], [0.0, 47.0, 0.0, 0.0]),
+            [0.0, 47.0, 0.0, 0.0]
+        );
+        // Without one nothing moves, and vanilla's smallest menu always fits.
+        assert_eq!(clear_of_housing(size, [0.0; 4], [0.0; 4]), [0.0; 4]);
+        assert_eq!(
+            clear_of_housing([340.0, 240.0], [0.0; 4], [30.0, 30.0, 0.0, 0.0]),
+            [10.0, 0.0, 10.0, 0.0]
+        );
+        assert_eq!(clear_of_housing([300.0, 200.0], [0.0; 4], notch), [0.0; 4]);
+    }
+
+    #[test]
+    fn text_moves_only_at_the_notchs_edge() {
+        let size = [556.0, 257.0];
+        assert_eq!(
+            beside_housing(size, [0.0, 0.0, 0.0, 4.0], [28.2, 0.0, 0.0, 0.0]),
+            [29.0, 0.0, 0.0, 4.0]
+        );
+        assert_eq!(
+            beside_housing(size, [40.0, 0.0, 40.0, 0.0], [0.0, 0.0, 28.2, 0.0]),
+            [40.0, 0.0, 40.0, 0.0]
+        );
+        assert_eq!(
+            beside_housing(size, [0.0; 4], [f32::NAN, 0.0, 9000.0, 0.0]),
+            [0.0, 0.0, 139.0, 0.0]
+        );
+    }
 
     #[test]
     fn margins_follow_the_current_window() {

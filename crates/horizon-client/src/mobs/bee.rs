@@ -15,6 +15,7 @@ use super::{
     },
     nav::NavKind,
     path::PathType,
+    universal_anger::ResetUniversalAnger,
 };
 use crate::beehive::BeehiveExt;
 use horizon_core::random::{LegacyRandom, RandomSource};
@@ -193,7 +194,7 @@ pub fn register(m: &mut Mob) {
     let t = &mut m.ai.targets;
     t.add(1, HurtByTarget::new().alert().bee());
     t.add(2, BecomeAngryTarget::new());
-    // ResetUniversalAngerTargetGoal only runs with the universalAnger rule.
+    t.add(3, ResetUniversalAnger::alerting_others());
     m.extra.bee = Some(Box::default());
     draw_cooldowns(m);
 }
@@ -245,6 +246,13 @@ fn start_anger_timer(m: &mut Mob, w: &MobWorld) {
     let ticks = next_int(m, 400, 780);
     st(m).anger_end = w.game_time + i64::from(ticks);
 }
+/// The bee's part of `universal_anger::refresh`: angry again, at nobody in particular.
+pub(super) fn refresh_anger(m: &mut Mob, game_time: i64) {
+    let ticks = next_int(m, 400, 780);
+    let b = st(m);
+    b.angry_at = None;
+    b.anger_end = game_time + i64::from(ticks);
+}
 /// `NeutralMob.isValidPlayerTarget`: not creative or spectator, and not on
 /// Peaceful.
 fn valid_player_target(w: &MobWorld) -> bool {
@@ -253,7 +261,7 @@ fn valid_player_target(w: &MobWorld) -> bool {
             .is_some_and(|p| !p.creative && !p.spectator)
 }
 /// `NeutralMob.updatePersistentAnger(level, false)`.
-fn update_persistent_anger(m: &mut Mob, w: &MobWorld) {
+pub(super) fn update_persistent_anger(m: &mut Mob, w: &MobWorld) {
     let previous = m.ai.target;
     let angry_at = get(m).and_then(|b| b.angry_at);
     let dead_mob = |who: Who| match who {

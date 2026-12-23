@@ -3,11 +3,13 @@
 //! line continuation), function tags and predicates.
 use crate::resource_source::ResourceSource;
 mod slot_sources;
+mod watch;
 use crate::zip::Zip;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+pub use watch::{Watch, folder_to_open};
 use {
     horizon_core::nbt::Tag,
     horizon_world::worldgen::{
@@ -465,21 +467,6 @@ pub fn copy_pack(path: &Path, dir: &Path) -> bool {
         [one] => copy_dir(one, &dir.join(one.file_name().unwrap_or_default())),
         _ => false,
     }
-}
-/// What's in a folder of packs, to notice packs added or removed while the
-/// screen shows it (`PackSelectionScreen.Watcher`).
-pub fn folder_stamp(dir: &Path) -> Vec<(String, Option<std::time::SystemTime>)> {
-    let mut stamp: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| {
-            let modified = e.metadata().and_then(|m| m.modified()).ok();
-            (e.file_name().to_string_lossy().into_owned(), modified)
-        })
-        .collect();
-    stamp.sort();
-    stamp
 }
 /// Create World's packs into the new world before it opens
 /// (`copyTempDataPackDirToNewWorld`): every pack of `dir` goes to
