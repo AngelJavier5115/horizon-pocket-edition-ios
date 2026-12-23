@@ -184,8 +184,11 @@ jobs:
       - name: Test 1.1.6's fixes
         if: ${{ !cancelled() }}
         run: |
-          cargo test -p horizon-client-render --lib -- frame_gen::guard bleed:: watch:: settings_shell:: shaders_switch what_ios_decides options_ui_graphics
-          HORIZON_CATALOG_SHOTS="$RUNNER_TEMP/catalog" cargo test -p horizon-client-lib --lib -- universal_anger presets catalog_shelves:: catalog_view::
+          # Each, whatever the other says: one run names everything that is wrong.
+          bad=0
+          cargo test -p horizon-client-render --lib -- frame_gen::guard bleed:: watch:: settings_shell:: shaders_switch what_ios_decides options_ui_graphics || bad=1
+          HORIZON_CATALOG_SHOTS="$RUNNER_TEMP/catalog" cargo test -p horizon-client-lib --lib -- universal_anger presets catalog_shelves:: catalog_view:: || bad=1
+          exit $bad
       # The catalog's screen as each iPhone and iPad shows it, to look at.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -194,6 +197,37 @@ jobs:
           path: ${{ runner.temp }}/catalog
           if-no-files-found: ignore
           retention-days: 7
+      # Mobs live by the game's own tables, which this repository does not have: Mojang's files are
+      # fetched and prepared for these, and a test that still finds none fails.
+      - uses: actions/setup-java@v4
+        if: ${{ !cancelled() }}
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/cache@v4
+        if: ${{ !cancelled() }}
+        with:
+          path: minecraft
+          key: world-upgrade-minecraft-${{ hashFiles('research-lock.json') }}
+      - name: Test Universal Anger with the game's own files
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python3 - "$PWD/minecraft" > server-jar.txt <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools')
+          import ios_prepare
+          import lab
+          print(ios_prepare.download_game(lab.pinned_version(), Path(sys.argv[1]).resolve()))
+          PY
+          export HORIZON_HOME="$RUNNER_TEMP/prepare/home" HORIZON_LAUNCHER_HOME="$RUNNER_TEMP/prepare/launcher"
+          export XDG_DATA_HOME="$RUNNER_TEMP/prepare/data" XDG_CONFIG_HOME="$RUNNER_TEMP/prepare/config"
+          cargo run --release -p horizon-prepare -- --root "$PWD" --prepare --complete \
+            --minecraft-dir "$PWD/minecraft" --server-jar "$(tail -n 1 server-jar.txt)" --java-home "$JAVA_HOME" \
+            --output "$RUNNER_TEMP/resources"
+          HORIZON_TEST_RESOURCES="$RUNNER_TEMP/resources" cargo test -p horizon-client-lib --lib -- universal_anger enderman_anger 2>&1 | tee anger.log
+          if grep "skipped: no vanilla data" anger.log; then exit 1; fi
 
   android:
     runs-on: ubuntu-latest

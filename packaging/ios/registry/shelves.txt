@@ -37,12 +37,12 @@ measurements | Measurements | hud building | A tape measure: tap two blocks to r
 # How you look around and play
 bridgingmod | | controls building | Places blocks out in front of you as you bridge over a gap. | bridge reacharound
 centered_crosshair | Centered Crosshair | controls hud | Puts the crosshair in the exact middle of the screen.
-classic_zoom | Classic Zoom | controls | Hold a key to zoom in 3 times, and scroll for more. | optifine spyglass okzoomer
+classic_zoom | Classic Zoom | controls | Hold the zoom button to zoom in 3 times. | optifine spyglass okzoomer
 fair_freecam | Fair Freecam | controls | Fly the camera out of your body and look around. | spectator freelook
 living_camera | | controls looks | A camera that leans and sways as you move, turn and land.
-macro_keys | | controls chat | Keys that send your chat messages and commands. | macro command hotkey
+macro_keys | | controls chat | Keyboard keys that send your chat messages and commands. | macro command hotkey
 subsense | | controls | Look sensitivity lower than the game's own lowest. | sensitivity mouse
-zoom | Zoom | controls | Hold a key to zoom in. | optifine spyglass okzoomer
+zoom | Zoom | controls | Hold the zoom button to zoom in. | optifine spyglass okzoomer
 
 # What you see and hear
 ambientsounds | AmbientSounds | looks | Background sound for caves and wind that fades in and out.
@@ -100,7 +100,7 @@ tiab | | handy | A bottle that saves up time and spends it to speed up a furnace
 torchmaster | Torchmaster | handy building | A Mega Torch that stops monsters from spawning all around it. | mob spawn
 treefall | TreeFall | handy | Cut one log and the whole tree falls. | timber treecapitator chop wood
 veinminer | Veinminer | handy | Break one ore and the whole vein breaks. | ultimine excavate vein mining ore
-veinsweep | VeinSweep | handy | Hold a key to break all connected blocks of one kind. | ultimine excavate vein mining ore
+veinsweep | VeinSweep | handy | Hold sneak to break all connected blocks of one kind. | ultimine excavate vein mining ore
 elevatorid | Elevator Mod | handy building | Colored elevator blocks: jump to go up, sneak to go down. | lift coloured
 wayfarer_stones_native | | handy worlds | Place stones around your world, and travel between those you know. | waystones teleport travel
 wstweaks | Wither Skeleton Tweaks | handy worlds | Wither skeletons drop skull fragments you craft into skulls.

@@ -28,7 +28,7 @@ const GAP: f32 = 12.0;
 const CARD_LEAST: f32 = 455.0;
 const CARD_IN: f32 = 14.0;
 const PICTURE: f32 = 80.0;
-const CARD_BUTTON: [f32; 2] = [118.0, 56.0];
+const CARD_BUTTON: [f32; 2] = [118.0, 50.0];
 /// The line at the end of the list, and what is under the list while there is something to say.
 pub const END_H: f32 = 96.0;
 pub const FOOT_H: f32 = 88.0;
@@ -37,7 +37,7 @@ pub const FOOT_H: f32 = 88.0;
 pub const HEADING_TEXT: f32 = 28.0;
 pub const TITLE_TEXT: f32 = 25.0;
 pub const BODY_TEXT: f32 = 21.0;
-const SMALL_TEXT: f32 = 19.0;
+const SMALL_TEXT: f32 = 20.0;
 const TAG_TEXT: f32 = 15.0;
 /// The lines they stand on.
 pub const BODY_LINE: f32 = 31.0;
@@ -587,20 +587,21 @@ pub fn draw_card(ui: &mut Ui<'_>, rect: [f32; 4], card: &Card<'_>) -> Option<[f3
             TITLE_TEXT,
             line,
             text_x,
-            y + 13.0,
+            y + 18.0,
             ink,
             card.title,
         );
     } else {
         let lines = fitted_lines(ui, Face::Semibold, BODY_TEXT, room, 2, card.title);
-        let mut at = y + if lines.len() == 1 { 18.0 } else { 7.0 };
+        let mut at = y + if lines.len() == 1 { 22.0 } else { 10.0 };
         for words in &lines {
             ui.text_line(Face::Semibold, BODY_TEXT, 26.0, text_x, at, ink, words);
             at += 25.0;
         }
     }
-    let line = y + 62.0;
-    let end = text_x + room;
+    // Under the button, so that it has the card's whole width.
+    let line = y + CARD_IN + PICTURE - TAG_H;
+    let end = x + w - CARD_IN;
     let mut at = text_x;
     for words in card.tags {
         if at + tag_w(ui, words.0) > end {

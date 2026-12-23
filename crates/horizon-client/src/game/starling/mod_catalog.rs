@@ -1068,10 +1068,7 @@ fn done_notice(done: Done, title: &str) -> String {
     match done {
         // iOS compiles it into the app on GitHub (native_builds_ios.rs), from the Mods page's top.
         Done::NativeMod if cfg!(target_os = "ios") => {
-            format!(
-                "{title} is added. It plays once it is built into the app: add more mods, or go \
-                 on to the build."
-            )
+            format!("{title} is added. Build now to play it, or add more mods first.")
         }
         Done::NativeMod => {
             format!("{title} is in. Close this and press Compile on its row to play with it.")

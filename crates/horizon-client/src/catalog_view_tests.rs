@@ -33,9 +33,10 @@ fn apart(a: [f32; 4], b: [f32; 4]) -> bool {
     gone(0) || gone(1)
 }
 
+/// To a unit: what is drawn stands on whole pixels, and a pixel is a unit at the most.
 fn within(inner: [f32; 4], outer: [f32; 4]) -> bool {
     (0..2).all(|i| {
-        inner[i] >= outer[i] - 0.6 && inner[i] + inner[i + 2] <= outer[i] + outer[i + 2] + 0.6
+        inner[i] >= outer[i] - 1.0 && inner[i] + inner[i + 2] <= outer[i] + outer[i + 2] + 1.0
     })
 }
 
@@ -64,7 +65,8 @@ fn everything_stands_clear_of_the_notch_and_of_each_other() {
     }
 }
 
-/// A landscape phone shows two columns, and at least six cards at once.
+/// A screen on its side shows two columns, and every screen at least six cards at once, the last
+/// ones in part.
 #[test]
 fn a_screen_shows_many_cards() {
     for (name, pixels, insets) in SCREENS {
@@ -72,7 +74,7 @@ fn a_screen_shows_many_cards() {
         let upright = pixels[0] < pixels[1];
         assert_eq!(layout.columns(), if upright { 1 } else { 2 }, "{name}");
         let shown = layout.shown(0.0, 0.0, 200).len();
-        assert!(shown >= if upright { 6 } else { 4 }, "{name} shows {shown}");
+        assert!(shown >= 6, "{name} shows {shown}");
     }
 }
 
@@ -136,8 +138,9 @@ fn batch(pixels: [u32; 2]) -> HudBatch {
 }
 
 /// The units everything drawn in `batch` takes: x, y, width, height.
-fn drawn_in(batch: &HudBatch, pixels: [u32; 2]) -> [f32; 4] {
-    let units = batch.scale / density(pixels[0] as f32, pixels[1] as f32);
+fn drawn_in(batch: &HudBatch) -> [f32; 4] {
+    // As `fit` counts them: a batch is a whole number of its own units, a little over the screen.
+    let units = batch.scale / density(batch.width * batch.scale, batch.height * batch.scale);
     let mut ends = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for vertex in &batch.vertices {
         let at = vertex.pos.map(|side| side * units);
@@ -186,13 +189,34 @@ fn a_cards_words_stay_on_it() {
                 },
             );
             ui.finish();
-            let drawn = drawn_in(&batch, pixels);
+            let drawn = drawn_in(&batch);
             assert!(within(drawn, rect), "{name}: {drawn:?} in {rect:?}");
             let button = button.unwrap();
             assert!(within(button, rect), "{name}: {button:?}");
             assert!(button[2] >= 70.0 && button[3] >= 70.0, "{name}");
         }
     }
+}
+
+/// What a mod does is said whole: none of the Mods shelf's lines is cut short on any screen.
+#[test]
+fn every_mods_line_is_read_whole() {
+    let atlas = atlas();
+    let mut cut = std::collections::BTreeSet::new();
+    for (name, pixels, insets) in SCREENS {
+        let [_, _, w, _] = layout(pixels, insets, false).card(0, 0.0);
+        let mut batch = batch(pixels);
+        let mut ui = Ui::new(&atlas, &mut batch, (-1.0, -1.0));
+        fit(&mut ui);
+        for about in crate::catalog_shelves::abouts() {
+            let room = w - 2.0 * CARD_IN;
+            if wrapped(&ui, Face::Regular, SMALL_TEXT, room, about).len() > 2 {
+                cut.insert((about, name));
+            }
+        }
+        ui.finish();
+    }
+    assert!(cut.is_empty(), "{cut:#?}");
 }
 
 /// The top bar's parts keep apart, on the narrowest screen too, and each is as large as a finger.
@@ -323,22 +347,31 @@ fn painted(batch: &HudBatch, atlas: &HudAtlas, [w, h]: [u32; 2]) -> Vec<u8> {
 fn the_screen_is_drawn_whole() {
     use crate::catalog_shelves::{CATEGORIES, shelved};
     let shots = std::env::var_os("HORIZON_CATALOG_SHOTS").map(std::path::PathBuf::from);
-    let atlas = atlas();
     let picks = [
-        ("waymap", "NATIVE", "12K downloads"),
-        ("coords_hud", "NATIVE", "8K downloads"),
-        ("appleskin", "NATIVE", "6K downloads"),
-        ("sophisticatedcore", "CONTENT", "21K downloads"),
-        ("zoom", "NATIVE", "31K downloads"),
-        ("jade", "NATIVE", "4K downloads"),
-        ("durability", "NATIVE", "900 downloads"),
-        ("statuseffectbars", "NATIVE", "310 downloads"),
+        ("waymap", "Waymap", "NATIVE", "12K downloads"),
+        ("coords_hud", "Coordinates HUD", "NATIVE", "8K downloads"),
+        ("appleskin", "AppleSkin", "NATIVE", "6K downloads"),
+        ("jade", "Jade", "NATIVE", "4K downloads"),
+        ("zoom", "Zoom", "NATIVE", "31K downloads"),
+        (
+            "sophisticatedcore",
+            "Sophisticated Core",
+            "CONTENT",
+            "21K downloads",
+        ),
+        ("durability", "Durability HUD", "NATIVE", "900 downloads"),
+        ("statuseffectbars", "", "NATIVE", "310 downloads"),
     ];
     for (name, pixels, insets) in SCREENS {
         let layout = layout(pixels, insets, true);
+        // Nothing written yet, as after a reload, so that `painted` finds all of it among the
+        // batch's patches.
+        crate::ui_theme::reset_atlas();
+        let atlas = atlas();
         let mut batch = batch(pixels);
         let mut ui = Ui::new(&atlas, &mut batch, (-1.0, -1.0));
         fit(&mut ui);
+        let fresh = crate::ui_theme::ui_generation(&atlas);
         ui.fill(0.0, 0.0, layout.size[0], layout.size[1], color::bg());
         let row = |name, count, picked| SideRow::Row {
             name,
@@ -350,7 +383,7 @@ fn the_screen_is_drawn_whole() {
         rows.extend((CATEGORIES.iter().enumerate()).map(|(i, c)| row(c.name, 24, i == 0)));
         draw_side(&mut ui, &layout, &rows, 0.0);
         for at in layout.shown(0.0, layout.below(), picks.len()) {
-            let (id, kind, took) = picks[at];
+            let (id, own, kind, took) = picks[at];
             let line = shelved(id).unwrap();
             let native = (kind, color::ACCENT, color::ON_ACCENT);
             let content = (kind, color::SUCCESS, color::ON_ACCENT);
@@ -362,8 +395,8 @@ fn the_screen_is_drawn_whole() {
                 &mut ui,
                 rect,
                 &Card {
-                    title: line.name.unwrap_or(id),
-                    tags: if at == 3 { &two } else { &one },
+                    title: line.name.unwrap_or(own),
+                    tags: if at == 5 { &two } else { &one },
                     meta: &[&format!("by Someone \u{b7} {took}"), took],
                     about: line.about.unwrap_or("What the registry says of it."),
                     caution: false,
@@ -388,8 +421,7 @@ fn the_screen_is_drawn_whole() {
         draw_sub(&mut ui, &layout, "Maps & HUD", "24 mods", &choices);
         draw_thumb(&mut ui, layout.list(), layout.content_h(24), 0.0);
         let said = Foot::Said {
-            text: "Waymap is added. It plays once it is built into the app: add more mods, or go \
-                   on to the build.",
+            text: "Waymap is added. Build now to play it, or add more mods first.",
             failed: false,
             next: Some("Build now"),
         };
@@ -401,6 +433,9 @@ fn the_screen_is_drawn_whole() {
         draw_foot_icons(&mut icons, &foot);
         icons.finish();
         assert!(!batch.patches.is_empty(), "{name}: nothing written");
+        // One screen's letters have room beside each other: nothing is written twice a frame.
+        let now = crate::ui_theme::ui_generation(&atlas);
+        assert_eq!(now, fresh, "{name}: the letters ran out of room");
         assert_eq!(batch.vertices.len() % 6, 0);
         let Some(shots) = &shots else {
             continue;

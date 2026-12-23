@@ -303,12 +303,20 @@ fn read_line(line: &'static str) -> Option<(&'static str, Shelved)> {
     Some((id, shelved))
 }
 
+fn lines() -> &'static BTreeMap<&'static str, Shelved> {
+    static LINES: OnceLock<BTreeMap<&'static str, Shelved>> = OnceLock::new();
+    LINES.get_or_init(|| SHELVES.lines().filter_map(read_line).collect())
+}
+
 /// What `shelves.txt` says of the mod `id`, if it has a line.
 pub fn shelved(id: &str) -> Option<&'static Shelved> {
-    static LINES: OnceLock<BTreeMap<&'static str, Shelved>> = OnceLock::new();
-    LINES
-        .get_or_init(|| SHELVES.lines().filter_map(read_line).collect())
-        .get(id)
+    lines().get(id)
+}
+
+/// Every line on what a mod does.
+#[cfg(test)]
+pub fn abouts() -> impl Iterator<Item = &'static str> {
+    lines().values().filter_map(|line| line.about)
 }
 
 /// The words of `text`, in small letters.
