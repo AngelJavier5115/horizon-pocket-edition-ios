@@ -44,8 +44,10 @@ enum Phase {
 
 pub struct Guard {
     phase: Phase,
-    /// Where the speed is measured from, the last frame, and the frames since `from`.
+    /// When the speed may be measured from, the frame it is measured from (so that it is the time
+    /// of whole frames), the last frame, and the frames since `first`.
     from: Option<Instant>,
+    first: Option<Instant>,
     last: Option<Instant>,
     frames: u32,
     /// The game's own speed, in frames a second.
@@ -63,6 +65,7 @@ impl Guard {
         Self {
             phase: Phase::Measuring,
             from: None,
+            first: None,
             last: None,
             frames: 0,
             own: 0.0,
@@ -104,6 +107,7 @@ impl Guard {
             _ => SETTLE,
         };
         self.from = Some(now + settle);
+        self.first = None;
         self.frames = 0;
     }
 
@@ -129,8 +133,12 @@ impl Guard {
         if now <= from {
             return;
         }
+        let Some(first) = self.first else {
+            self.first = Some(now);
+            return;
+        };
         self.frames += 1;
-        let time = now - from;
+        let time = now - first;
         if time < MEASURE {
             return;
         }
