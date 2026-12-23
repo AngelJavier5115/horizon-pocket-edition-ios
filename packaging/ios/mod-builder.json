@@ -1,6 +1,9 @@
 {
   "ref": "main",
   "tags": [
+    "v1.1.6",
+    "v1.1.6-shared-worlds",
+    "v1.1.6-shared-worlds-mods",
     "v1.1.5",
     "v1.1.5-shared-worlds",
     "v1.1.5-shared-worlds-mods",
@@ -21,6 +24,9 @@
     "v1.1.0-shared-worlds-mods"
   ],
   "from_tag": [
+    "v1.1.6",
+    "v1.1.6-shared-worlds",
+    "v1.1.6-shared-worlds-mods",
     "v1.1.5",
     "v1.1.5-shared-worlds",
     "v1.1.5-shared-worlds-mods",
