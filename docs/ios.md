@@ -151,8 +151,8 @@ reviewed mods can be built in.
 
 ## Installed packs and mods
 
-Each catalog shelf (Mods, Resource packs, Shader packs) has an **Installed** button: it lists
-everything in that shelf's folders, whether it came from the catalog, the Files app or an import,
+Each catalog shelf (Mods, Resource packs, Shader packs) has an **Installed** row in the column at
+its side: it lists everything in that shelf's folders, whether it came from the catalog, the Files app or an import,
 with its size and where it came from, and the search box narrows it. **Remove** asks first, then
 deletes it (through the catalog when the catalog installed it, so its list stays right). A
 removed resource pack or shader pack leaves its page at once; a removed content mod leaves when

@@ -123,6 +123,13 @@ jobs:
           HORIZON_REQUIRE_GPU: 1
         run: |
           cargo test -p horizon-client-render --lib -- --include-ignored compact_records terrain_source_arena_gpu
+      # Frame generation finds the same motion in a phone's smaller passes as in the full ones, and
+      # HDR keeps the world's light behind a see-through button (issue 47).
+      - name: Test frame generation and the HDR picture, on a software GPU
+        env:
+          HORIZON_REQUIRE_GPU: 1
+        run: |
+          cargo test -p horizon-client-render --lib -- --include-ignored frame_gen:: the_world_keeps_its_light_through_a_see_through_hud
 
   desktop-tests:
     runs-on: ubuntu-latest
@@ -153,7 +160,7 @@ jobs:
           # merged list of packs).
           cargo test -p horizon-assets --lib -- a_loose_file_is_read_through_a_merged_list_as_from_its_folder
           # Every older mod's file may be downloaded by the Catalog, from wherever its entry says.
-          cargo test -p starling-catalog --test catalog -- every_older_mod_file_the_ios_catalog_lists_may_be_downloaded
+          cargo test -p starling-catalog --test catalog -- every_older_mod_file_the_ios_catalog_lists_may_be_downloaded a_shader_search_keeps
           # Every older mod's file, its authors' fetched, through the Catalog's install check.
           python3 tools/older_files.py "$RUNNER_TEMP/older-files"
           HORIZON_OLDER_FILES="$RUNNER_TEMP/older-files" cargo test -p horizon-client-lib --lib -- ios_releases:: starling_releases:: preparer:: mod_builds:: catalog_page:: whats_new:: typed_text:: touch_mod_keys:: stick_tests:: old_mod_settings:: virtual_mouse_ a_finger_scrolls_the_offers_both_ways the_fallback_index_parses the_buttons_tab_rows_are_hit_under_the_hotbar_magnifier the_layout_editor_has_only_the_controls_of_what_the_app_has
@@ -173,6 +180,20 @@ jobs:
           # The game's own modules (the game crate's tests: nothing else of it ran in a guard before):
           # sprint echo, the touch hold and toggle rules, Raised's sizes and its editor, the early title.
           cargo test -p horizon-client --lib -- sprint_echo:: a_finger_never_toggles raised_hud:: raised_place:: hud_room:: early_title:: startup_clock:: the_title_is_drawn_early a_start_after_one_that_ended
+      # 1.1.6: what issues 43 and 47 asked for, and the catalog's shelves and search.
+      - name: Test 1.1.6's fixes
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p horizon-client-render --lib -- frame_gen::guard bleed:: watch:: settings_shell:: shaders_switch what_ios_decides options_ui_graphics
+          HORIZON_CATALOG_SHOTS="$RUNNER_TEMP/catalog" cargo test -p horizon-client-lib --lib -- universal_anger presets catalog_shelves:: catalog_view::
+      # The catalog's screen as each iPhone and iPad shows it, to look at.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: catalog-screens
+          path: ${{ runner.temp }}/catalog
+          if-no-files-found: ignore
+          retention-days: 7
 
   android:
     runs-on: ubuntu-latest

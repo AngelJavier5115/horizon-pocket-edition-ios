@@ -1,7 +1,8 @@
 //! The catalog's list without its screen or the network: the pages adding up and the finger.
 use starling_catalog::browser::{Kind, Project, SourceId};
 use starling_catalog::list::{
-    friendly, near_end, rows_shown, shown_part, Feed, Kept, Scroller, Tail, KEPT_FOR, PAGE, SLOP,
+    friendly, near_end, rows_shown, shown_part, Feed, Kept, Roll, Scroller, Tail, KEPT_FOR, PAGE,
+    SLOP,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -74,10 +75,10 @@ fn a_new_search_starts_over_and_an_old_answer_is_dropped() {
     let new = feed.restart();
     assert!(feed.rows().is_empty());
     assert_eq!(new.offset, 0);
-    feed.answer(late, page(PAGE, PAGE * 2));
+    assert!(!feed.answer(late, page(PAGE, PAGE * 2)), "too late");
     assert!(feed.rows().is_empty(), "the old search's page came late");
     assert_eq!(feed.tail(), &Tail::Loading);
-    feed.answer(new, page(500, 503));
+    assert!(feed.answer(new, page(500, 503)));
     assert_eq!(ids(&feed), ["500", "501", "502"]);
 }
 
@@ -423,4 +424,95 @@ fn only_a_few_searches_are_kept_and_the_oldest_goes_first() {
     for key in 2..6 {
         assert_eq!(*kept.get(&key, now).unwrap(), vec![key]);
     }
+}
+
+/// Drags `roll` up by `far` in `steps` frames of 16 ms from `start`; when the last one was.
+fn drag(roll: &mut Roll, far: f32, steps: u32, start: Instant) -> Instant {
+    roll.press(1, [100.0, 500.0], true);
+    let mut now = start;
+    for step in 1..=steps {
+        now += Duration::from_millis(16);
+        let y = 500.0 - far * step as f32 / steps as f32;
+        roll.moved(1, [100.0, y], 10_000.0, now);
+    }
+    now
+}
+
+/// Runs frames of 16 ms from `now` until the list stands still; when that was.
+fn settle(roll: &mut Roll, most: f32, mut now: Instant) -> Instant {
+    for _ in 0..2000 {
+        let before = roll.offset();
+        now += Duration::from_millis(16);
+        roll.step(most, now);
+        if roll.offset() == before {
+            return now;
+        }
+    }
+    panic!("the list never stops");
+}
+
+#[test]
+fn a_thrown_list_glides_on_and_stops() {
+    let mut roll = Roll::default();
+    let now = drag(&mut roll, 300.0, 6, Instant::now());
+    let held = roll.offset();
+    assert!(roll.lift(1, [100.0, 200.0], 10_000.0, now).is_none());
+    roll.step(10_000.0, now);
+    let end = settle(&mut roll, 10_000.0, now);
+    assert!(roll.offset() > held + 300.0, "{} {held}", roll.offset());
+    assert!(end - now < Duration::from_secs(5));
+}
+
+#[test]
+fn a_list_let_go_of_at_rest_stays() {
+    let mut roll = Roll::default();
+    let now = drag(&mut roll, 300.0, 6, Instant::now()) + Duration::from_millis(400);
+    let held = roll.offset();
+    assert!(roll.lift(1, [100.0, 200.0], 10_000.0, now).is_none());
+    settle(&mut roll, 10_000.0, now);
+    assert_eq!(roll.offset(), held);
+}
+
+#[test]
+fn a_finger_that_stops_a_glide_taps_nothing() {
+    let mut roll = Roll::default();
+    let mut now = drag(&mut roll, 300.0, 6, Instant::now());
+    roll.lift(1, [100.0, 200.0], 10_000.0, now);
+    for _ in 0..3 {
+        now += Duration::from_millis(16);
+        roll.step(10_000.0, now);
+    }
+    roll.press(2, [100.0, 300.0], true);
+    let stopped = roll.offset();
+    now += Duration::from_millis(16);
+    roll.step(10_000.0, now);
+    assert_eq!(roll.offset(), stopped);
+    assert_eq!(roll.lift(2, [100.0, 300.0], 10_000.0, now), None);
+    // The next one does.
+    roll.press(2, [100.0, 300.0], true);
+    assert_eq!(
+        roll.lift(2, [100.0, 300.0], 10_000.0, now),
+        Some([100.0, 300.0])
+    );
+}
+
+#[test]
+fn a_thrown_list_stops_at_its_ends() {
+    let mut roll = Roll::default();
+    let now = drag(&mut roll, 300.0, 6, Instant::now());
+    roll.lift(1, [100.0, 200.0], 320.0, now);
+    settle(&mut roll, 320.0, now);
+    assert_eq!(roll.offset(), 320.0);
+}
+
+#[test]
+fn a_second_finger_neither_moves_nor_throws_the_list() {
+    let mut roll = Roll::default();
+    let now = drag(&mut roll, 300.0, 6, Instant::now());
+    let held = roll.offset();
+    roll.press(2, [400.0, 400.0], true);
+    assert!(!roll.moved(2, [400.0, 100.0], 10_000.0, now));
+    assert_eq!(roll.lift(2, [400.0, 100.0], 10_000.0, now), None);
+    roll.step(10_000.0, now + Duration::from_millis(16));
+    assert_eq!(roll.offset(), held);
 }

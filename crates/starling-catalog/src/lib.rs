@@ -58,12 +58,34 @@ pub enum Done {
     ShaderPack,
 }
 
+/// Horizon PE: what a list of Modrinth's packs is narrowed to, and how it is sorted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Narrow {
+    /// One of Modrinth's categories (`16x`, `realistic`...).
+    pub category: Option<&'static str>,
+    /// None: the best match of a search, else the most downloaded.
+    pub sort: Option<browser::details::Sort>,
+}
+
 /// One page of `shelf`. `text` narrows it. `everything` also lists resource packs made for other
 /// versions of the game, each marked ([`caution`]).
 pub fn search(
     shelf: Shelf,
     text: &str,
     everything: bool,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<Project>, String> {
+    search_in(shelf, text, everything, Narrow::default(), offset, limit)
+}
+
+/// Horizon PE: [`search`], in one category of Modrinth's packs or sorted another way. The Mods
+/// shelf takes no part in it: its screen sorts the whole list itself.
+pub fn search_in(
+    shelf: Shelf,
+    text: &str,
+    everything: bool,
+    narrow: Narrow,
     offset: usize,
     limit: usize,
 ) -> Result<Vec<Project>, String> {
@@ -90,6 +112,8 @@ pub fn search(
         Shelf::ResourcePacks => {
             let mut query = Query::new(text, Kind::ResourcePack);
             query.everything = everything;
+            query.filters.categories = narrow.category.into_iter().map(str::to_owned).collect();
+            query.filters.sort = narrow.sort;
             query.offset = offset;
             query.limit = limit;
             Modrinth.search(&query)
@@ -98,7 +122,7 @@ pub fn search(
             // The Java packs are the shelf. The registry's only come up when searched for, ahead
             // of them, and the pages go on into Modrinth's. Its index being out of reach doesn't
             // take Modrinth's away.
-            let own = if text.trim().is_empty() {
+            let own = if text.trim().is_empty() || narrow.category.is_some() {
                 Arc::default()
             } else {
                 let key = (Shelf::ShaderPacks, text.to_owned());
@@ -112,7 +136,7 @@ pub fn search(
             if page.len() < limit {
                 let rest = limit - page.len();
                 let past = offset.saturating_sub(own.len());
-                page.extend(modrinth_shader_packs(text, past, rest)?);
+                page.extend(modrinth_shader_packs(text, narrow, past, rest)?);
             }
             Ok(page)
         }
@@ -122,31 +146,50 @@ pub fn search(
 /// A page of Modrinth's shader packs. The browser leaves them out: the desktop's game has its own
 /// format, and Starling converts these. Only Iris's and OptiFine's: what Modrinth files as a shader
 /// for the other loaders is no pack the game can read.
-fn modrinth_shader_packs(text: &str, offset: usize, limit: usize) -> Result<Vec<Project>, String> {
+fn modrinth_shader_packs(
+    text: &str,
+    narrow: Narrow,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<Project>, String> {
     let mut request = ureq::AgentBuilder::new()
         .user_agent(USER_AGENT)
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(30))
         .build()
         .get(MODRINTH_API)
-        .query(
-            "facets",
-            r#"[["project_type:shader"],["categories:iris","categories:optifine"]]"#,
-        )
+        .query("facets", &shader_facets(narrow.category))
         .query("offset", &offset.to_string())
         .query("limit", &limit.clamp(1, 100).to_string());
     let text = text.trim();
-    request = if text.is_empty() {
-        request.query("index", "downloads")
-    } else {
-        request.query("query", text)
+    request = match narrow.sort {
+        Some(sort) => request.query("index", sort.modrinth()),
+        None if text.is_empty() => request.query("index", "downloads"),
+        None => request,
     };
+    if !text.is_empty() {
+        request = request.query("query", text);
+    }
     let found: Value = request
         .call()
         .map_err(|e| format!("Modrinth: {e}"))?
         .into_json()
         .map_err(|e| format!("Modrinth: {e}"))?;
     Ok(shader_hits(&found))
+}
+
+/// What narrows Modrinth's search to the shader packs the game converts, of `category` if one is
+/// asked for.
+pub fn shader_facets(category: Option<&str>) -> String {
+    let mut facets = vec![
+        vec!["project_type:shader".to_owned()],
+        vec![
+            "categories:iris".to_owned(),
+            "categories:optifine".to_owned(),
+        ],
+    ];
+    facets.extend(category.map(|name| vec![format!("categories:{name}")]));
+    serde_json::to_string(&facets).unwrap_or_default()
 }
 
 /// The shader packs of a Modrinth search's answer.

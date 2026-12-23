@@ -64,6 +64,8 @@ pub mod block_transform;
 pub mod boss_overlay;
 pub mod breathing;
 pub mod catalog_page;
+pub mod catalog_shelves;
+pub mod catalog_view;
 pub mod cauldron;
 pub mod chunk_io;
 pub mod client_perf;

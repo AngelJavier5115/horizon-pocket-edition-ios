@@ -142,54 +142,95 @@ const FIXED_1_1_4: &[&str] =
 
 /// 1.1.4's notes under a later release's: its one fix (it had no Controls or New part).
 const EARLIER_1_1_4: Earlier = Earlier {
-    heading: "In 1.1.4, the release before",
+    heading: "In 1.1.4",
     version: "1.1.4",
     controls: &[],
     new: &[],
     fixed: FIXED_1_1_4,
 };
 
+const NEW_1_1_5: &[&str] = &[
+    "Raised moves the HUD where you want it: Options > Controls > Touch > Raised.",
+    "Each Raised profile keeps its own layout, and New starts from the default one.",
+    "Raised can shrink or hide the scoreboard, boss bars and other overlays.",
+    "The H and ... buttons are one item in the controls editor: move, size, fade.",
+    "Buttons have a new Single mode: one press per touch (Mode in the editor).",
+    "Fullbright now works on servers too: Graphics > Quality > Lighting and entities.",
+    "Sound on silent plays the game with the silent switch on (Music & Sounds).",
+    "The title screen shows while the game loads, not a black screen with a log.",
+    "28 more mods in the Catalog can be built into the app.",
+];
+const FIXED_1_1_5: &[&str] = &[
+    "The D-pad's middle button stays in the middle of the D-pad.",
+    "The hotbar can be as big with the D-pad as with the joystick.",
+    "Attack no longer stays on after a finger lifts as a screen opens.",
+    "One tap no longer keeps placing blocks until the next tap.",
+    "A hold to mine works with a shield or food in the offhand.",
+    "Scroll Wheel Down goes to the next slot, and the wheel buttons scroll menus.",
+    "Buttons at 0% opacity still take touches.",
+    "A Swipe button now holds only while your finger is over it.",
+    "Sprint no longer flickers on and off on a slow server.",
+    "On a friend's world, your items come back after the host signs in or out.",
+    "With a shader pack, leaf edges no longer show what is behind them.",
+    "With a shader pack, far land no longer shows black squares.",
+    "A shader pack that stops the app is turned off at the next start.",
+    "A shader pack now turns on in a world that has a content mod.",
+    "A Catalog mod is built in the version that was checked to build.",
+    "Data packs you add are offered in Create World.",
+    "A resource pack that lists a Java mod as required now installs without it.",
+    "A resource pack with a badly named model file loads its other models.",
+    "A control layout copied into the Controls folder now shows up and loads.",
+    "Bedrock Inventory stays off once you turn it off.",
+    "JEI is gone from the Catalog: its author took the mod's files down.",
+];
+
+/// 1.1.5's notes under a later release's: all of them (it had no Controls part).
+const EARLIER_1_1_5: Earlier = Earlier {
+    heading: "In 1.1.5, the release before",
+    version: "1.1.5",
+    controls: &[],
+    new: NEW_1_1_5,
+    fixed: FIXED_1_1_5,
+};
+
 const NOTES: &[Notes] = &[
+    Notes {
+        version: "1.1.6",
+        controls: &[],
+        new: &[
+            "The Catalog is rebuilt: pick a category, or type what you are looking for.",
+            "Its search forgives typos and knows what a mod does: try minimap.",
+            "Every slider in the settings has a - and a + button.",
+            "A Shaders switch turns your shader pack off, and the same one back on.",
+        ],
+        fixed: &[
+            "Universal Anger works for piglins, wolves, bees, endermen and polar bears.",
+            "Create New World: Open Pack Folder opens the folder and finds your packs.",
+            "HDR no longer darkens the world behind see-through buttons.",
+            "Menus and F3 stay clear of the notch and the Dynamic Island.",
+            "Frame Generation rests while it would only slow the game, and says so.",
+            "Control layouts made by other tools load, or say why they can't.",
+        ],
+        // 1.1.5 to 1.1.0 came out in the weeks before: their news is said again, the newest
+        // first, for whoever skipped them. 1.1.2's part names the New mods button.
+        earlier: &[
+            EARLIER_1_1_5,
+            EARLIER_1_1_4,
+            EARLIER_1_1_3,
+            EARLIER_1_1_2,
+            EARLIER_1_1_1,
+            EARLIER_1_1_0,
+        ],
+        mods_list: true,
+    },
     Notes {
         version: "1.1.5",
         // Raised and the rest are things to turn on, not how the game is played: no Controls
         // part. Every change a player can see, as 1.1.2's card (the owner's word, 2026-12-19:
         // flawless): the card scrolls, the most noticed lines first.
         controls: &[],
-        new: &[
-            "Raised moves the HUD where you want it: Options > Controls > Touch > Raised.",
-            "Each Raised profile keeps its own layout, and New starts from the default one.",
-            "Raised can shrink or hide the scoreboard, boss bars and other overlays.",
-            "The H and ... buttons are one item in the controls editor: move, size, fade.",
-            "Buttons have a new Single mode: one press per touch (Mode in the editor).",
-            "Fullbright now works on servers too: Graphics > Quality > Lighting and entities.",
-            "Sound on silent plays the game with the silent switch on (Music & Sounds).",
-            "The title screen shows while the game loads, not a black screen with a log.",
-            "28 more mods in the Catalog can be built into the app.",
-        ],
-        fixed: &[
-            "The D-pad's middle button stays in the middle of the D-pad.",
-            "The hotbar can be as big with the D-pad as with the joystick.",
-            "Attack no longer stays on after a finger lifts as a screen opens.",
-            "One tap no longer keeps placing blocks until the next tap.",
-            "A hold to mine works with a shield or food in the offhand.",
-            "Scroll Wheel Down goes to the next slot, and the wheel buttons scroll menus.",
-            "Buttons at 0% opacity still take touches.",
-            "A Swipe button now holds only while your finger is over it.",
-            "Sprint no longer flickers on and off on a slow server.",
-            "On a friend's world, your items come back after the host signs in or out.",
-            "With a shader pack, leaf edges no longer show what is behind them.",
-            "With a shader pack, far land no longer shows black squares.",
-            "A shader pack that stops the app is turned off at the next start.",
-            "A shader pack now turns on in a world that has a content mod.",
-            "A Catalog mod is built in the version that was checked to build.",
-            "Data packs you add are offered in Create World.",
-            "A resource pack that lists a Java mod as required now installs without it.",
-            "A resource pack with a badly named model file loads its other models.",
-            "A control layout copied into the Controls folder now shows up and loads.",
-            "Bedrock Inventory stays off once you turn it off.",
-            "JEI is gone from the Catalog: its author took the mod's files down.",
-        ],
+        new: NEW_1_1_5,
+        fixed: FIXED_1_1_5,
         // 1.1.4, 1.1.3, 1.1.2, 1.1.1 and 1.1.0 came out days before: their news is said again,
         // the newest first, for whoever skipped them. 1.1.2's part names the New mods button.
         earlier: &[
@@ -464,6 +505,10 @@ mod tests {
             due("1.1.5", Some("1.1.4")).map(|n| n.version),
             Some("1.1.5")
         );
+        assert_eq!(
+            due("1.1.6", Some("1.1.5")).map(|n| n.version),
+            Some("1.1.6")
+        );
     }
 
     /// The app's own version has its notes: the card shows on the first start with it.
@@ -554,13 +599,16 @@ mod tests {
         );
     }
 
-    /// 1.1.5's card has its own notes, then 1.1.4's, 1.1.3's, 1.1.2's, 1.1.1's and 1.1.0's;
-    /// 1.1.2's had 1.1.1's and 1.1.0's.
+    /// 1.1.6's card has its own notes, then those of 1.1.5 down to 1.1.0; 1.1.2's had 1.1.1's
+    /// and 1.1.0's.
     #[test]
     fn the_newest_card_carries_the_releases_before_it_in_order() {
-        let notes = notes("1.1.5").expect("1.1.5's notes");
+        let notes = notes("1.1.6").expect("1.1.6's notes");
         let carried: Vec<_> = notes.earlier.iter().map(|e| e.version).collect();
-        assert_eq!(carried, ["1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0"]);
+        assert_eq!(
+            carried,
+            ["1.1.5", "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0"]
+        );
         // Its 1.1.2 part names the New mods button: the card has it.
         assert!(notes.mods_list);
         let older = super::notes("1.1.2").expect("1.1.2's notes");
@@ -598,8 +646,8 @@ mod tests {
             }
         }
         assert_eq!(
-            carried, 15,
-            "1.1.1 carries one release, 1.1.2 two, 1.1.3 three, 1.1.4 four, 1.1.5 five"
+            carried, 21,
+            "1.1.1 carries one release, 1.1.2 two, and so on to 1.1.6's six"
         );
     }
 

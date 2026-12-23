@@ -123,6 +123,17 @@ fn a_shader_search_answer_becomes_shader_packs() {
 }
 
 #[test]
+fn a_shader_search_keeps_to_the_packs_the_game_converts_whatever_the_category() {
+    let all = r#"["project_type:shader"],["categories:iris","categories:optifine"]"#;
+    let facets = starling_catalog::shader_facets;
+    assert_eq!(facets(None), format!("[{all}]"));
+    assert_eq!(
+        facets(Some("low")),
+        format!(r#"[{all},["categories:low"]]"#)
+    );
+}
+
+#[test]
 fn an_answer_with_no_hits_is_empty() {
     assert!(shader_hits(&json!({})).is_empty());
 }

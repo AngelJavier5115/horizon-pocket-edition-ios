@@ -146,8 +146,9 @@ A controller, keyboard or mouse works as soon as you use it; the touch controls 
 
 ## 4. Mods
 
-Tap **Catalog** on the title screen. It lists mods, shader packs and resource packs. Tap a row to
-read about it.
+Tap **Catalog** on the title screen. It lists mods, shader packs and resource packs. Pick a category
+at the side, or type what you are looking for: a mod's name, or what it does, such as "minimap" or
+"zoom". Tap a mod to read about it.
 
 Every mod is one of two kinds:
 
@@ -155,14 +156,14 @@ Every mod is one of two kinds:
 | --- | --- | --- |
 | **CONTENT** | New blocks, items and recipes | Tap **Install**. Done |
 | **NATIVE** | A mod with its own code | Tap **Install**, then **Build** (below) |
-| **OLDER** | A mod made in Horizon's older format, in the Catalog's **Older** tab | Tap **Install**, then **Build** (below) |
+| **OLDER** | A mod made in Horizon's older format: **Older** in the Catalog's side column | Tap **Install**, then **Build** (below) |
 
-**Older mods.** The **Older** tab has 35 of them, such as minimaps, Distant Horizons and
-HUDs. A row marked **OLDER · 30-60 MIN** needs the whole game built, so a build with it takes 30
+**Older mods.** There are 35 of them, such as minimaps, Distant Horizons and HUDs; **Older** in
+the Catalog's side column lists them. One marked **OLDER · 30-60 MIN** needs the whole game built, so a build with it takes 30
 to 60 minutes; the Mods page names that mod before you tap **Build**. A mod's page says when its
 author calls it unfinished.
 
-**Servers of older versions.** **ViaHorizon**, in the **Older** tab, lets you join servers of
+**Servers of older versions.** **ViaHorizon**, an older mod, lets you join servers of
 Minecraft 1.8 up to 1.21. Your character still moves by today's rules, so a server with strict
 anti-cheat, such as Hypixel, may pull you back now and then; Hypixel takes today's version itself,
 so join it without ViaHorizon.

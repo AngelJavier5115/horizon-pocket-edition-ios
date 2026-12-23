@@ -2,6 +2,7 @@
 //! Android): the pages added up, and the finger that scrolls them. Distances are the screen's UI
 //! units.
 use crate::browser::Project;
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -164,10 +165,11 @@ impl Feed {
     }
 
     /// What came for `ask`. A short page isn't the end: only an empty one is. A row the list has
-    /// already is left out (a source's order can shift between two pages).
-    pub fn answer(&mut self, ask: Ask, found: Result<Vec<Project>, String>) {
+    /// already is left out (a source's order can shift between two pages). False when the list no
+    /// longer waits for it, another having taken its place: nothing changed then.
+    pub fn answer(&mut self, ask: Ask, found: Result<Vec<Project>, String>) -> bool {
         if self.tail != Tail::Loading || ask.list != self.list || ask.offset != self.offset {
-            return;
+            return false;
         }
         self.tail = match found {
             Err(why) => Tail::Failed(why),
@@ -183,6 +185,7 @@ impl Feed {
                 Tail::More
             }
         };
+        true
     }
 }
 
@@ -254,6 +257,165 @@ impl Scroller {
     /// Back inside the list, which may have got shorter (the screen turned).
     pub fn clamp(&mut self, most: f32) {
         self.offset = self.offset.clamp(0.0, most.max(0.0));
+    }
+}
+
+/// Horizon PE: how a list goes on by itself once the finger that threw it is up: at the finger's speed,
+/// slower and slower.
+#[derive(Debug, Default)]
+pub struct Glide {
+    /// Where the finger had the list, over the last moment.
+    held: VecDeque<(Instant, f32)>,
+    /// Units a second, and when the list was last moved on.
+    speed: f32,
+    at: Option<Instant>,
+}
+
+impl Glide {
+    /// The finger's speed is what it did in this time before it lifted.
+    const LOOK_BACK: Duration = Duration::from_millis(90);
+    /// Slower than this a list stands still.
+    const LEAST: f32 = 30.0;
+    const MOST: f32 = 9000.0;
+    /// How fast it slows: after half a second it has a third of its speed.
+    const DRAG: f32 = 2.2;
+
+    /// A finger came down: the list stops. Whether it was moving.
+    pub fn stop(&mut self) -> bool {
+        let moving = self.moving();
+        *self = Self::default();
+        moving
+    }
+
+    pub fn moving(&self) -> bool {
+        self.speed != 0.0
+    }
+
+    /// The finger has the list at `offset`.
+    pub fn held(&mut self, offset: f32, now: Instant) {
+        self.held.push_back((now, offset));
+        while (self.held.front())
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > Self::LOOK_BACK)
+        {
+            self.held.pop_front();
+        }
+    }
+
+    /// The finger is up: the list goes on if it was moving just now.
+    pub fn let_go(&mut self, now: Instant) {
+        let held = std::mem::take(&mut self.held);
+        let fresh = |at: Instant| now.saturating_duration_since(at) <= Self::LOOK_BACK;
+        let (Some(first), Some(last)) = (held.iter().find(|(at, _)| fresh(*at)), held.back())
+        else {
+            return;
+        };
+        let time = last.0.saturating_duration_since(first.0).as_secs_f32();
+        // Two touches of one moment tell no speed.
+        if time < 0.008 {
+            return;
+        }
+        let speed = ((last.1 - first.1) / time).clamp(-Self::MOST, Self::MOST);
+        if speed.abs() >= 4.0 * Self::LEAST {
+            (self.speed, self.at) = (speed, Some(now));
+        }
+    }
+
+    /// How far the list goes on by `now`.
+    pub fn step(&mut self, now: Instant) -> f32 {
+        let Some(at) = self.at.replace(now).filter(|_| self.moving()) else {
+            self.at = None;
+            return 0.0;
+        };
+        // A frame that took long moves it no further than a slow one would.
+        let time = now.saturating_duration_since(at).as_secs_f32().min(0.05);
+        let far = self.speed * time;
+        self.speed *= (-Self::DRAG * time).exp();
+        if self.speed.abs() < Self::LEAST {
+            *self = Self::default();
+        }
+        far
+    }
+}
+
+/// Horizon PE: a list a finger drags and throws: a [`Scroller`] that glides on ([`Glide`]).
+#[derive(Debug, Default)]
+pub struct Roll {
+    scroller: Scroller,
+    glide: Glide,
+    /// The finger that has it, and whether it came down to stop a glide.
+    finger: Option<u64>,
+    caught: bool,
+}
+
+impl Roll {
+    /// How far down the list is.
+    pub fn offset(&self) -> f32 {
+        self.scroller.offset
+    }
+
+    /// A finger came down, on the list or (`on_list` false) beside it.
+    pub fn press(&mut self, id: u64, at: [f32; 2], on_list: bool) {
+        if self.finger.is_some_and(|finger| finger != id) {
+            return;
+        }
+        self.finger = Some(id);
+        self.caught = on_list && self.glide.stop();
+        self.scroller.press(id, at, on_list);
+    }
+
+    /// A finger moved. Whether the list went with it.
+    pub fn moved(&mut self, id: u64, at: [f32; 2], most: f32, now: Instant) -> bool {
+        if self.finger != Some(id) {
+            return false;
+        }
+        let before = self.scroller.offset;
+        self.scroller.moved(id, at, most);
+        let moved = self.scroller.offset != before;
+        if moved {
+            self.glide.held(self.scroller.offset, now);
+        }
+        moved
+    }
+
+    /// A finger lifted. Where it came down, if that was a tap: one that stopped a glide is none.
+    pub fn lift(&mut self, id: u64, at: [f32; 2], most: f32, now: Instant) -> Option<[f32; 2]> {
+        self.finger.take_if(|finger| *finger == id)?;
+        let tapped = self.scroller.lift(id, at, most);
+        if tapped.is_none() {
+            self.glide.let_go(now);
+        }
+        tapped.filter(|_| !self.caught)
+    }
+
+    /// The system took the finger away.
+    pub fn cancel(&mut self, id: u64) {
+        if self.finger.take_if(|finger| *finger == id).is_some() {
+            self.scroller.cancel(id);
+            self.glide.stop();
+        }
+    }
+
+    /// A wheel turned: `by` further down.
+    pub fn turn(&mut self, by: f32, most: f32) {
+        self.glide.stop();
+        self.scroller.offset += by;
+        self.scroller.clamp(most);
+    }
+
+    /// A frame: the list glides on, and stays between its ends.
+    pub fn step(&mut self, most: f32, now: Instant) {
+        let far = self.glide.step(now);
+        let to = self.scroller.offset + far;
+        self.scroller.offset = to;
+        self.scroller.clamp(most);
+        if far != 0.0 && self.scroller.offset != to {
+            self.glide.stop();
+        }
+    }
+
+    /// Back to the top, and a finger still down acts no more.
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 }
 

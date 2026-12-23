@@ -1,0 +1,267 @@
+# The Catalog's Mods shelf, sorted by hand: `id | name | categories | what it does | also`.
+#
+# The registry files almost every mod under "utility", and about ninety of them have no name but
+# their id and no summary but "A Horizon port of <id>.", so nobody could find one. An empty name or
+# summary keeps the registry's. The categories are catalog_shelves.rs's keys, the first being the
+# mod's own; "last" puts a mod that does little or nothing by itself after the others. A summary
+# says what the mod does in this app today, not what the Java mod it comes from promises, in at
+# most 100 characters. "Also" are words players look for it by that are in none of the others, such
+# as the Java mod they know. A mod with no line here is sorted by its registry categories, tags and
+# words (catalog_shelves::guess).
+
+# Maps, waypoints, overlays, tooltips
+appleskin | | hud food | Shows how much hunger and saturation a food gives, over the hunger bar. | food saturation
+appleskin_hzn | | hud food | Shows your hidden saturation, and what a food gives before you eat it. | food saturation
+armor_status | Armor Status | hud | Your armor and held items with their durability, on screen. | armour
+atlas | Atlas | hud | A minimap, a full world map and waypoints, in the style of Xaero's Minimap. | journeymap minimap map waypoint
+ayynoxs_map_pack | Ayynox's Map Pack | hud | A minimap and a full world map. | journeymap xaero minimap map
+coords_hud | Coordinates HUD | hud | Your position and the way you face, always on screen. | coords xyz position
+durability | Durability HUD | hud | Remaining durability of your armor and held items. | armour
+enchantmenthints | Enchantment Hints | hud | Says what each enchantment does, under its name.
+held_item_info | Held Item Info | hud | Durability, stack count and enchantments of the item in your hand.
+itemtooltip | | hud | Adds the item id, durability and stack size to item tooltips.
+jade | Jade | hud | Says what block or mob you are looking at. | waila hwyla wthit one probe look
+light_overlay | Light Overlay | hud handy | Marks the blocks where monsters can spawn, or shows light levels as numbers. | mob spawn minihud
+lookat | LookAt | hud | Names the block under your crosshair. | waila hwyla wthit look
+rarity_borders | Rarity Borders | hud | Item slots with a border in the color of the item's rarity. | colour
+rider_hud | Rider HUD | hud | Mount health, hunger, jump and experience bars together while you ride.
+shulker_peek | Shulker Peek | hud storage | A shulker box's contents in its tooltip. | shulkerboxtooltip preview
+smartf3 | SmartF3 | hud | A tidier F3 debug screen. | betterf3 debug
+status_effect_hud | Status Effect HUD | hud | Your effects and the time they have left. | potion effect
+statuseffectbars | Status Effect Bars | hud | Bars on the effect icons that show the time left. | potion effect
+ukus_armor_hud | Uku's Armor HUD | hud | The armor you wear in a small widget, with a low durability warning. | armour
+waymap | Waymap | hud | Waypoints you name and color, in the world and on a minimap. | journeymap xaero minimap map waypoint colour
+waypoints | Waypoints | hud | Save places, then see their names and distances in the world. | map marker
+measurements | Measurements | hud building | A tape measure: tap two blocks to read the distance between them.
+
+# How you look around and play
+bridgingmod | | controls building | Places blocks out in front of you as you bridge over a gap. | bridge reacharound
+centered_crosshair | Centered Crosshair | controls hud | Puts the crosshair in the exact middle of the screen.
+classic_zoom | Classic Zoom | controls | Hold a key to zoom in 3 times, and scroll for more. | optifine spyglass okzoomer
+fair_freecam | Fair Freecam | controls | Fly the camera out of your body and look around. | spectator freelook
+living_camera | | controls looks | A camera that leans and sways as you move, turn and land.
+macro_keys | | controls chat | Keys that send your chat messages and commands. | macro command hotkey
+subsense | | controls | Look sensitivity lower than the game's own lowest. | sensitivity mouse
+zoom | Zoom | controls | Hold a key to zoom in. | optifine spyglass okzoomer
+
+# What you see and hear
+ambientsounds | AmbientSounds | looks | Background sound for caves and wind that fades in and out.
+bwncr | Bad Wither No Cookie | looks last | Meant to quieten the wither's loud sounds. It silences nothing yet.
+continuity | Continuity | looks building last | Connected textures for glass and other blocks. They don't show in the game yet. | ctm connected glass
+distant_horizons | Distant Horizons | looks | Simple far-away terrain, so you see much further. | lod render distance far
+dynamiclights | Better Dynamic Lights | looks | Torches and other lights you hold or drop light up the world. | optifine lambdynamiclights torch hand light
+elytratrails | ElytraTrails | looks | Trails behind your wings as you fly with an elytra.
+fullbright_horizon | Fullbright | looks | Turn on full brightness and see in the dark. | gamma night vision bright
+fullbright_nofog | Fullbright & NoFog | looks | Full brightness, and no fog in the distance. Each can be turned on or off. | gamma night vision bright fog
+inventory_blur | Inventory Blur | looks | Blurs the world behind chests and your inventory.
+invisible_frames | Invisible Frames | looks building | Sneak and tap an item frame to hide the frame and keep the item.
+pvp_music | PvP Music | looks | Battle music when you fight a player, or a mob if you like.
+resourcify | Resourcify | looks | Browse and download resource packs.
+sound_physics_remastered | Sound Physics Remastered | looks last | Echoes, and sounds muffled behind walls. You can't hear it work yet.
+dynamicfps | | looks | Lowers the frame rate while the game is in the background, to save battery. | fps battery lag performance
+
+# Chat, servers and server owners
+autologin | | chat | Logs you in when you join a server, with a password you saved. | password authme
+chathighlight | | chat | Highlights the words you care about in chat.
+chattimestamps | | chat | The time beside each chat message, in six styles.
+crashutilities | | chat | Clean-up commands for server owners.
+emojiful | | chat | Type :smile: in chat and see the emoji.
+killc | KillC | chat | A /kill command that works on the player who types it.
+rmotd | RMotd | chat | A message of the day you write yourself.
+stuck | Stuck? | chat | Type /stuck and be moved to a safe place.
+timeformatter | | chat | Turns Discord's time codes in chat into times you can read.
+twinsession | TwinSession | chat | Lets several players join one server with the same account.
+viahorizon | ViaHorizon | chat | Join servers that run other Minecraft versions. | viaversion viafabric version older server
+whenchat | | chat | The time in front of every chat message.
+safespawn | | chat worlds | New players spawn somewhere safe.
+simplebackups | | chat handy | Backs up the whole world by itself, and clears out old backups. | backup save
+data_exporter | | chat packs | Saves your statistics and what happens in your game to files.
+imfast | | chat handy | Takes away the server's speed limits on walking and elytra flying.
+
+# Small changes that make play easier
+accelerateddecay | Accelerated Decay | handy | Leaves fall soon after the tree's log is cut. | fast leaf decay leaves
+auto_fishing | Auto Fishing | handy | Reels in when a fish bites, and casts again. | autofish fish
+betterdays | Better Days | handy worlds | Slower or faster days and nights.
+betterthanmending | Better Than Mending | handy magic | Sneak and use a Mending tool to repair it with your experience.
+carryon | | handy storage | Sneak with empty hands to pick up a chest, with everything in it. | carry chest lift
+comforts | Comforts | handy | A sleeping bag that skips the night and leaves your respawn point alone. | sleeping bag bed hammock
+disenchanting_table | Disenchanting Table | handy magic | Move an item's enchantments onto a book.
+fallingtrees | Falling Trees | handy | Cut the base of a tree and the whole tree falls. | timber treecapitator chop wood
+inventory_profiles | Inventory Profiles | handy storage | Sorts your inventory, refills your hand and protects tools from breaking. | inventory sorter tweaks sort
+kidmode | | handy worlds | A gentler world for children: friendly mobs, and nobody gets hurt. | peaceful children
+netherstarrecipe | | handy | Craft a Nether Star from Nether Star shards.
+preferredgamerules | | handy | New worlds start with the game rules you like.
+repeatable_trial_vaults | Repeatable Trial Vaults | handy worlds | Use a trial key to open a trial vault again.
+rightclickharvest | | handy food | Tap a ripe crop to pick it and plant it again. | farm crops
+rightharvest | Right Click Harvest (older) | handy food | Tap a ripe crop: it is picked and sown again. | farm crops
+salvage | | handy | Smelt old gear, leather and wood back into useful materials.
+silk_spawners | Silk Touch Spawners | handy worlds | Pick up mob spawners with Silk Touch.
+tiab | | handy | A bottle that saves up time and spends it to speed up a furnace.
+torchmaster | Torchmaster | handy building | A Mega Torch that stops monsters from spawning all around it. | mob spawn
+treefall | TreeFall | handy | Cut one log and the whole tree falls. | timber treecapitator chop wood
+veinminer | Veinminer | handy | Break one ore and the whole vein breaks. | ultimine excavate vein mining ore
+veinsweep | VeinSweep | handy | Hold a key to break all connected blocks of one kind. | ultimine excavate vein mining ore
+elevatorid | Elevator Mod | handy building | Colored elevator blocks: jump to go up, sneak to go down. | lift coloured
+wayfarer_stones_native | | handy worlds | Place stones around your world, and travel between those you know. | waystones teleport travel
+wstweaks | Wither Skeleton Tweaks | handy worlds | Wither skeletons drop skull fragments you craft into skulls.
+
+# Chests, backpacks and networks
+cratedelight | | storage food | Crates and bags that hold nine crops, fish or other foods in one block.
+dimstorage | | storage | Chests linked by a frequency: the same items, anywhere.
+enderstorage | EnderStorage | storage | Ender chests with color codes: the same colors open the same items. | ender chest colour colours
+extradisks | Extra Disks | storage | A storage block and a disk that hold a million items (for Refined Storage).
+functionalstorage | Functional Storage | storage | Drawers in ten woods that hold a lot of one item each. | drawer drawers
+pocketstorage | Pocket Storage | storage | A pocket-sized container you carry with you. | bag backpack
+refinedstorage | Refined Storage | storage machines | Join your storage into one network and reach it from a grid. | ae2 applied energistics
+refinedstorage_quartz_arsenal | Refined Storage: Quartz Arsenal | storage | Wireless crafting grids for Refined Storage.
+refinedtypes | | storage machines | Stores energy, Source and souls in a Refined Storage network.
+sophisticatedcore | | storage | Backpacks, barrels and chests in tiers, with upgrades. | backpack bag barrel chest
+storagedelight | | storage building | Storage furniture that works like a barrel.
+toms_storage | | storage | Join your chests into one network and reach it all from one screen. | ae2 terminal
+toolbelt | | storage gear | A belt that carries two to nine stacks of tools. | bag
+universalgrid | Universal Grid | storage | A wireless grid that opens your Refined Storage from any distance.
+vastbackpacks | | storage | Backpacks you open like a chest, from 18 to 54 slots. | backpack bag
+vastcompressed | | storage building | Packs blocks nine at a time, over and over, and unpacks them again.
+vastpacks | | storage | The items and recipes of Vast Packs. Needs the native Vast Packs too. | backpack bag
+
+# Blocks and tools for builders
+additional_lights | | building | 80 lamps and torches for the floor and the wall.
+armorstatues | | building | Sneak and tap an armor stand to pose, dress and move it. | armor stand pose
+bellsandwhistles | | building | Decorative blocks for stations, metros and trains.
+bibliocraft | | building | Furniture from Bibliocraft, for looks.
+blockrunner | | building handy | Walk faster on path blocks.
+buildinggadgets2 | Building Gadgets 2 | building last | Gadgets for building. Its build modes are switched off in this version.
+chisel | Chisel | building | A chisel that turns andesite into 32 other looks.
+cloudglass | Cloud Glass | building | Soft, see-through cloud glass in sixteen colors. | colours
+clutter | | building | Furniture to sit on, candles, chandeliers, lamps and curtains.
+constructionstick | Construction Sticks | building | Sticks that fill the face of a wall with the block you tap.
+factory_blocks | | building | 49 industrial blocks: panels, grates, vents, pipes and hazard stripes.
+glassential | Glassential Renewed | building | 24 kinds of glass, some with a behaviour of their own.
+laserbridges | Laser Bridges & Doors | building machines | Laser beams from a block that make bridges, doors and fences.
+mcwfences | | building | 150 fences, hedges, gates and walls in many woods and stones.
+mcwtrpdoors | | building | 179 trapdoors in every wood, and in glass and metal.
+rftoolsbuilder | | building machines | The Builder: a machine that builds from shape cards.
+securitycraft | | building machines | Keypads, reinforced doors and other blocks that protect your base.
+simplylight |  | building | 160 glowing blocks and panels in every color. | colour
+sootychimneys | Sooty Chimneys | building | Chimneys that smoke, with wind and soot.
+trinketlantern | Wearable Lanterns | gear last | Lanterns you wear. The mods that let you wear them can't be built into this app yet.
+xtonesreworked | | building | 34 families of decorative tiles, 16 blocks each.
+
+# Machines, energy and automation
+actuallyadditions | | machines | A Coal Generator and a Crusher, with their recipes.
+bigreactors | | machines | A basic reactor that makes energy, and an energizer.
+charginggadgets | | machines gear | A charging station that turns fuel into energy for your gadgets.
+compactmachines | Compact Machines | machines building | The blocks and items of Compact Machines, the rooms inside a block.
+computercraft | CC: Tweaked (ComputerCraft) | pipes | A computer block with a terminal that runs programs. | lua programming
+create_hypertube | | machines handy | Tubes you ride through at high speed.
+deepbore_quarry_native | | machines | A machine that digs a square pit down to bedrock.
+dynamictrees | | machines food | Trees that grow bit by bit from an acorn. Oak for now.
+dysoncubeproject | | machines | A receiver that collects energy from a Dyson sphere.
+enderio | Ender IO | pipes storage | Item conduits: thin pipes that carry items between machines and chests.
+extended_industrialization | Extended Industrialization | machines | An electric canning machine for Modern Industrialization.
+fluxnetworks | Flux Networks | machines | Send energy anywhere without a cable, with plugs and points.
+gmut | Gravitational Modulating Unit | machines gear | A flight module item for Mekanism, with five speeds.
+gtceu | GregTech CEu Modern | machines | GregTech's steam start: a boiler, a steam turbine and a macerator. | gregtech gt
+hostilenetworks | Hostile Neural Networks | machines worlds | Machines that simulate mobs and make their loot from energy.
+industrialforegoing | Industrial Foregoing | machines | The Water Condensator, a machine that makes water.
+industrialforegoingsouls | Industrial Foregoing: Souls | machines | Turns a warden into souls that speed up blocks. Needs Industrial Foregoing.
+industrialization_overdrive | Industrialization Overdrive | machines | A pyrolyse oven for Modern Industrialization, which it needs.
+integratedcrafting | | pipes storage | A Crafting Interface for Integrated Dynamics.
+integrateddynamics | Integrated Dynamics | pipes | Logic cables with parts that read and write redstone.
+integratedtunnels | Integrated Tunnels | pipes storage | Moves items through Integrated Dynamics' cables.
+justdirethings | Just Dire Things | machines | A simple coal generator and the four coals it burns.
+laserio | LaserIO | pipes storage | Moves items between blocks by laser, with cards that say what goes.
+little_big_redstone | Little Big Redstone | pipes | A microchip block that does redstone logic inside.
+mekanism | | machines | The smelter, enrichment chamber, energy cube and cable of Mekanism.
+mekanismcovers | Mekanism Covers | machines building | Hide Mekanism's cables behind any block. Needs Mekanism.
+mekanismgenerators | | machines | Mekanism's Heat Generator, which runs on fuel or lava.
+mekmm | Mekanism: MoreMachine | machines | A recycling factory for Mekanism, three items at a time.
+modern_industrialization | Modern Industrialization | machines | An electric macerator with its own energy store.
+moderndynamics | | pipes storage | Item pipes and extractors that move items between chests.
+morered | More Red | pipes | Redstone logic gates on thin plates.
+oritech | Oritech | machines | A basic generator, and a pulverizer for your ores.
+pneumaticcraft | PneumaticCraft: Repressurized | machines | A compressor that turns energy into compressed air.
+powah | | machines | A furnace generator, an energy cell and cables.
+quarryplus | | machines | A powered quarry that digs a 3 by 3 shaft and collects the drops.
+rangedpumps | Ranged Pumps | machines | A pump that drains lakes of water or lava around it.
+redstonepen | Redstone Pen | pipes | Relays, and redstone tracks you draw with a pen.
+rftoolsbase | RFTools Base | machines | The Machine Infuser, and the parts other RFTools mods need.
+rftoolspower | RFTools Power | machines | A coal generator. Its recipes need RFTools Base.
+rftoolsutility | RFTools Utility | machines storage | A tank that holds 32 buckets of one fluid.
+sfm | Super Factory Manager | pipes storage | Move items between machines with a small program you write.
+stepcrafter | Step Crafter | pipes storage | A machine that keeps a stock of an item by crafting more.
+techreborn | | machines | A solid fuel generator, copper cable and an electric furnace.
+transfer_labels | Transfer Labels | pipes storage | Labels you stick on a chest that pull items out of it.
+voltz | Voltz (blocks and items) | machines last | The blocks and items of Voltz alone. The mod that makes them work isn't here yet.
+xnet | XNet | pipes storage | One controller that moves items through its cables between chests.
+
+# Spells, altars and enchanting
+artifacts | Artifacts | magic gear | Special items with powers, such as bunny hoppers and feral claws.
+bhc | Baubley Heart Canisters | magic food | Hearts you find and eat to heal.
+botania | Botania | magic | Flowers that burn fuel into mana, a spreader and a mana pool.
+evilcraft | EvilCraft | magic | Collect blood from the mobs you kill, and put it to use.
+naturesaura | Nature's Aura | magic | An altar that works with the aura of the land around it.
+neovitae | Neo Vitae | magic | A blood altar and the things you make on it.
+occultism | Occultism | magic | Spirit fire and colored chalk, the first steps of Occultism. | coloured
+rootsclassic | | magic food | Three wild herbs to find, and foods made from them.
+theurgy | Theurgy | magic machines | Alchemy: burn things down to their salts in a calcination oven.
+vastenchanting | | magic | An enchanting table that goes past the highest levels.
+
+# Tools, armour, weapons and gems
+arsenal | Arsenal (items) | gear last | The items of Arsenal alone. The mod that makes them work isn't here yet.
+ironjetpacks | Iron Jetpacks | gear | An iron jetpack you wear to fly. | fly jetpack
+kotost_gems | | gear last | Gems in six tiers. The Kotost Skill Tree they are made for isn't here yet.
+mekanismtools |  | gear | Tools, paxels, armor and shields in six materials. | armour
+mininggadgets | | gear machines | A mining laser that clears a whole area at a time. | laser drill
+mythicupgrades |  | gear worlds | Eight gems to find, and armor and tools made with them. | armour
+obsidianequipmentrework | Obsidian Equipment Reworked | gear | Obsidian tools and armor. | armour
+silentgear | | gear | Build a pickaxe from parts: each part changes how it works.
+silentgems | | gear worlds | 21 gems with their ores, in all three dimensions.
+vastdepths | | gear worlds | Three end-game metals from the deep, the Nether and the End.
+vastores | | gear worlds | Ten metals, three gems and nine alloys to mine and craft.
+vaststar | | gear | The last thing to craft of the Vast mods. Needs four of them.
+
+# Crops and cooking
+botanypots | | food | Grow crops in a pot, with no field.
+cropsloverain | | food | Crops grow faster in the rain.
+ends_delight | | food | Dishes from the End. Needs Farmer's Delight.
+expandeddelight | | food | New crops, such as sweet potatoes, peanuts and cinnamon, and dishes with them.
+farmersdelight | | food | Cook with a stove, pot, skillet and cutting board, from new crops. | cooking
+karak_house | | food worlds | Karak houses in villages, with six drinks that have special powers.
+mysticalagradditions | Mystical Agradditions | food magic | Crops for the rarest things, such as nether stars and dragon eggs.
+mysticalagriculture | | food magic | Grow essence and turn it into resources.
+nethersdelight | Nether's Delight | food | Dishes, a stove and knives from the Nether. Needs Farmer's Delight.
+oceansdelight | | food | Squid, guardian and pufferfish dishes. Needs Farmer's Delight.
+securecrops | | food handy | Farmland isn't trampled when you land softly.
+solcarrot | Spice of Life: Carrot Edition | food | Eat many different foods to earn more hearts.
+sushigocrafting | Sushi Go Crafting | food | A cutting board where you slice the ingredients of sushi.
+
+# Places, creatures and adventure
+betterdeserttemples | YUNG's Better Desert Temples | worlds | Large new desert temples to explore, with their loot.
+betterdungeons | | worlds | New small dungeons to find underground.
+betterendisland | | worlds | A new End island for the dragon fight.
+betterfortresses | | worlds | Much larger Nether fortresses with new rooms.
+betterjungletemples | YUNG's Better Jungle Temples | worlds | Large new jungle temples to explore, with their loot.
+bettermineshafts | | worlds | New mineshafts, in more kinds and sizes.
+betteroceanmonuments | | worlds | New ocean monuments in the deep sea.
+betterstrongholds | | worlds | Much larger strongholds with new rooms.
+betterwitchhuts | | worlds | New witch huts, and witch circles.
+eternal_starlight | | worlds | The Starlight, a new dimension.
+gateways | | worlds | Open a gateway with a pearl, and fight the waves that come out.
+iceandfire | Ice and Fire | worlds | A fire dragon you hatch from its egg. | dragon dragons
+incontrol | | worlds packs | Decide which mobs spawn and what they drop, with rule files.
+minecolonies | MineColonies | worlds | Found a colony with a town hall, and a citizen who farms. | village town
+moredragoneggs | | worlds | A dragon egg for every dragon you defeat, not only the first.
+regions_unexplored | | worlds building | 71 biomes with their own trees, plants and blocks.
+repurposed_structures | | worlds | 18 new outposts and 6 new witch huts.
+restrictions | Restrictions | worlds machines | Blocks that pull or push the mobs in front of them.
+undergarden | | worlds | The Undergarden, a new dimension deep below.
+vastadventures | | worlds gear | Loot with rarities, gems and sockets, bosses and elite monsters.
+vastrifts | | worlds | Rifts that send waves of mobs, each stronger, and pay you for them.
+vastspawners | | worlds handy | Change what a spawner makes, and take spawners with you.
+yungsextras | | worlds | Small ruined arches that appear in swamps.
+
+# What other mods need, and tools for pack makers
+mifa | MI Foregoing Addons | packs machines | Extra upgrades for Industrial Foregoing, which it needs.
+vasttweaks | | packs | Scripts that change recipes: remove, replace and add your own.
+vastunify | | packs machines | Makes the same metal from different mods count as one.

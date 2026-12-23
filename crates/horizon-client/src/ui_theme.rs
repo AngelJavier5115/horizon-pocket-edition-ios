@@ -243,7 +243,9 @@ fn with_cache<R>(atlas: &HudAtlas, f: impl FnOnce(&mut Cache) -> R) -> R {
 pub(crate) fn reserve_ui_pixels(atlas: &HudAtlas, w: u32, h: u32) -> Option<(u32, u32, Rect)> {
     with_cache(atlas, |c| c.place(atlas, w, h))
 }
-pub(crate) fn ui_generation(atlas: &HudAtlas) -> u64 {
+/// Changes each time the texture region ran out of room and was emptied: what a frame drew before
+/// that has other pixels under it now.
+pub fn ui_generation(atlas: &HudAtlas) -> u64 {
     with_cache(atlas, |c| c.generation)
 }
 impl Cache {
