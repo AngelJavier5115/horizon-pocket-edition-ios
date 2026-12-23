@@ -131,6 +131,42 @@ pub fn buildable_known() -> &'static std::collections::BTreeMap<String, String> 
         .unwrap_or_else(|| OWN.get_or_init(|| buildable_in(BUILDABLE, None).unwrap_or_default().1))
 }
 
+/// The version of the catalog mod `id` that builds, when `version` is a newer one: nobody compiled
+/// it against this engine, and one made for a later mod API ends the whole build with an error.
+/// The catalog installs the checked version, but a mod installed before it did (1.1.4 and earlier
+/// took the newest), or copied into the folder, stays as it is. An older version than the checked
+/// one was checked in its day, and is left alone.
+pub fn too_new(id: &str, version: &str) -> Option<&'static str> {
+    too_new_in(buildable_known(), id, version)
+}
+
+fn too_new_in<'a>(
+    checked: &'a std::collections::BTreeMap<String, String>,
+    id: &str,
+    version: &str,
+) -> Option<&'a str> {
+    let checked = checked.get(id).filter(|checked| !checked.is_empty())?;
+    crate::starling_releases::newer(version, checked).then_some(checked.as_str())
+}
+
+/// What the Mods page says of the mods left out of a build for being too new ([`too_new`]): each
+/// by its title, the version there and the one that builds.
+pub fn too_new_words(mods: &[(String, String, String)]) -> String {
+    let named: Vec<String> = mods
+        .iter()
+        .map(|(title, there, builds)| format!("{title} {there} (this app builds {builds})"))
+        .collect();
+    let one = mods.len() == 1;
+    format!(
+        "{} {} too new for this app, and {} left out of the build. Install {} again from the \
+         Catalog to get the version that builds.",
+        named.join(", "),
+        if one { "is" } else { "are" },
+        if one { "is" } else { "are" },
+        if one { "it" } else { "them" }
+    )
+}
+
 /// The older-format mods a build of this release may take (packaging/ios/older-mods.json: the
 /// release's own list, which the game its builds start from was prepared for), and how each is
 /// built.
@@ -678,6 +714,54 @@ mod tests {
                 ("older".to_owned(), String::new()),
                 ("plain".to_owned(), String::new()),
             ]
+        );
+    }
+
+    /// The mods that ended players' builds on 1.1.5: installed in the registry's newest before the
+    /// catalog kept to the checked version, and still asked for in it.
+    #[test]
+    fn a_mod_newer_than_its_checked_version_is_left_out_of_a_build() {
+        let checked: std::collections::BTreeMap<String, String> = [
+            ("iceandfire", "0.2.1"),
+            ("disenchanting_table", "0.2.1"),
+            ("dynamictrees", "0.1.17"),
+            ("unpinned", ""),
+        ]
+        .map(|(id, version)| (id.to_owned(), version.to_owned()))
+        .into();
+        let too_new = |id, version| too_new_in(&checked, id, version);
+        assert_eq!(too_new("iceandfire", "0.2.11"), Some("0.2.1"));
+        assert_eq!(too_new("disenchanting_table", "0.2.12"), Some("0.2.1"));
+        assert_eq!(too_new("dynamictrees", "0.1.38"), Some("0.1.17"));
+        // The checked one, and one before it, are built as they are.
+        assert_eq!(too_new("iceandfire", "0.2.1"), None);
+        assert_eq!(too_new("dynamictrees", "0.1.15"), None);
+        // Nothing is known of these.
+        assert_eq!(too_new("unpinned", "9.0.0"), None);
+        assert_eq!(too_new("another", "9.0.0"), None);
+        // No version this app would install is one it then leaves out.
+        for (id, version) in buildable_known() {
+            assert_eq!(super::too_new(id, version), None, "{id} {version}");
+        }
+    }
+
+    #[test]
+    fn the_mods_page_says_which_version_builds() {
+        let of = |title: &str, there: &str, builds: &str| {
+            (title.to_owned(), there.to_owned(), builds.to_owned())
+        };
+        let one = [of("Ice and Fire", "0.2.11", "0.2.1")];
+        assert_eq!(
+            too_new_words(&one),
+            "Ice and Fire 0.2.11 (this app builds 0.2.1) is too new for this app, and is left \
+             out of the build. Install it again from the Catalog to get the version that builds."
+        );
+        let two = [one[0].clone(), of("Dynamic Trees", "0.1.38", "0.1.17")];
+        assert_eq!(
+            too_new_words(&two),
+            "Ice and Fire 0.2.11 (this app builds 0.2.1), Dynamic Trees 0.1.38 (this app builds \
+             0.1.17) are too new for this app, and are left out of the build. Install them again \
+             from the Catalog to get the version that builds."
         );
     }
 

@@ -198,8 +198,7 @@ const NOTES: &[Notes] = &[
         version: "1.1.6",
         controls: &[],
         new: &[
-            "The Catalog is rebuilt: pick a category, or type what you are looking for.",
-            "Its search forgives typos and knows what a mod does: try minimap.",
+            "The Catalog is rebuilt: pick a category, or search by name or what a mod does.",
             "Every slider in the settings has a - and a + button.",
             "A Shaders switch turns your shader pack off, and the same one back on.",
         ],
@@ -210,6 +209,7 @@ const NOTES: &[Notes] = &[
             "Menus and F3 stay clear of the notch and the Dynamic Island.",
             "Frame Generation rests while it would only slow the game, and says so.",
             "Control layouts made by other tools load, or say why they can't.",
+            "A mod too new for this app no longer stops your build: the Mods page names it.",
         ],
         // 1.1.5 to 1.1.0 came out in the weeks before: their news is said again, the newest
         // first, for whoever skipped them. 1.1.2's part names the New mods button.

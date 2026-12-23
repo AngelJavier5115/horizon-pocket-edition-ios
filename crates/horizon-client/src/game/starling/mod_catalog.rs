@@ -360,6 +360,28 @@ fn built_in_note() -> &'static str {
      it, turn it off in Options > Mods; the next build without it takes it out."
 }
 
+/// The projects whose rows say Installed: those with a file in the game folder `home`. iOS: but
+/// for a native mod the catalog put there in a version too new to build
+/// (`mod_builds::too_new`): its row offers Install, which puts the version that builds in its
+/// place.
+fn installed_here(home: &std::path::Path) -> HashSet<String> {
+    #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+    let mut ids = starling_catalog::installed_projects(home);
+    #[cfg(target_os = "ios")]
+    {
+        use starling_catalog::browser::installed::Installed;
+        for entry in Installed::load(home).entries {
+            if entry.file.starts_with(horizon_client::mod_list::NATIVE_DIR)
+                && horizon_client::mod_builds::too_new(&entry.project, &entry.version).is_some()
+                && !built_in(&entry.project)
+            {
+                ids.remove(&entry.project);
+            }
+        }
+    }
+    ids
+}
+
 /// Horizon PE: whether `project` is a native mod compiled into this app.
 fn compiled_in(card: &Catalog, project: &Project) -> bool {
     starling_catalog::is_native_mod(project) && card.built.contains(&project.id)
@@ -1567,7 +1589,7 @@ impl Game<'_> {
         {
             card.native_added = false;
         }
-        card.installed = starling_catalog::installed_projects(&Self::game_dir());
+        card.installed = installed_here(&Self::game_dir());
         card.built = built_in_mods().into_iter().map(|(id, _)| id).collect();
         // A picture that could not be had last time is asked for again.
         card.shared
@@ -1655,7 +1677,7 @@ impl Game<'_> {
     /// Installed view lists.
     fn refresh_installed(&mut self) {
         let home = Self::game_dir();
-        self.catalog.installed = starling_catalog::installed_projects(&home);
+        self.catalog.installed = installed_here(&home);
         let shelf = self.catalog.shelf;
         let mark = Some((shelf, folders_mark(&home, shelf)));
         if self.catalog.local_mark != mark {

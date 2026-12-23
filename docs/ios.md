@@ -77,7 +77,10 @@ catalog, nor is one with a build script or a dependency that is not a public Rus
 older-format mods a release lists in `packaging/ios/older-mods.json` are, the other way (below). Of the
 rest, the `catalog-mods-check` workflow compiles each against this version's mod API, and the
 catalog on the phone lists only the ones that compile, and the Mods page and the build service
-both refuse a mod that is not among them (`packaging/ios/catalog-buildable.json`). A content mod
+both refuse a mod that is not among them (`packaging/ios/catalog-buildable.json`). A mod in the folder in a
+newer version than the checked one (installed by 1.1.4 or earlier, or copied in) is left out of the
+build: the Mods page names it, and the Catalog offers Install for it, which puts the checked version
+in its place. A content mod
 is listed only if its package is content alone (`packaging/ios/catalog-content.json`, from the
 `catalog-content-check` workflow): one that carries WebAssembly can't run in an iPhone app. So:
 the catalog's mods are written for Horizon's newest version, and this port is on Starling 0.9.0's.

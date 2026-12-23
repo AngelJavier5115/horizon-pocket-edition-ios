@@ -231,21 +231,32 @@ pub(super) fn official_build() -> bool {
     REPO == horizon_client::ios_releases::REPOSITORY && built_catalog_mods().is_empty()
 }
 
+/// What [`folder_mods_on`] finds.
+struct FolderMods {
+    on: BTreeMap<String, String>,
+    untaken: Vec<String>,
+    too_new: Vec<(String, String, String)>,
+}
+
 /// The mods in the `horizon-native-mods` folder that are turned on and a build takes, by id with
 /// their version: the catalog's on the list of those a build takes (`mod_builds::buildable`),
 /// and the older-format ones this release builds (`mod_builds::older`, in its version). And the
 /// ids of those there that no build takes: the catalog's mods that are not on the list (they
 /// change the game's own source, or don't compile against this engine), and the older bundles
 /// the release doesn't build. The catalog leaves those off its shelf, and a file comes into the
-/// folder other ways too.
-fn folder_mods_on(off: &BTreeSet<String>) -> (BTreeMap<String, String>, Vec<String>) {
+/// folder other ways too. And those there in a version newer than the one that builds
+/// (`mod_builds::too_new`), unless this app was built with that very version: each id with the
+/// version there and the one that builds.
+fn folder_mods_on(off: &BTreeSet<String>) -> FolderMods {
     let folder = Game::game_dir().join(horizon_client::mod_list::NATIVE_DIR);
     // The edition's own mods (the Mods edition's fifteen) are in every build of it already: a
     // file of one in the folder (the original bundle, copied in) is neither built again nor
     // said to be unbuildable.
     let edition = edition_mods();
+    let built = built_catalog_mods();
     let mut on = BTreeMap::new();
     let mut untaken = Vec::new();
+    let mut too_new = Vec::new();
     let files = std::fs::read_dir(folder)
         .map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>())
         .unwrap_or_default();
@@ -267,7 +278,15 @@ fn folder_mods_on(off: &BTreeSet<String>) -> (BTreeMap<String, String>, Vec<Stri
                 if mod_builds::names_a_mod(found.id(), found.version())
                     && mod_builds::buildable_known().contains_key(found.id()) =>
             {
-                on.insert(found.id().to_owned(), found.version().to_owned());
+                let (id, version) = (found.id().to_owned(), found.version().to_owned());
+                match mod_builds::too_new(&id, &version) {
+                    Some(builds) if built.get(&id) != Some(&version) => {
+                        too_new.push((id, version, builds.to_owned()));
+                    }
+                    _ => {
+                        on.insert(id, version);
+                    }
+                }
             }
             Any::Legacy(_)
                 if mod_builds::older()
@@ -280,7 +299,12 @@ fn folder_mods_on(off: &BTreeSet<String>) -> (BTreeMap<String, String>, Vec<Stri
         }
     }
     untaken.sort();
-    (on, untaken)
+    too_new.sort();
+    FolderMods {
+        on,
+        untaken,
+        too_new,
+    }
 }
 
 /// What the service answered at `path`, or why not, in the player's words. `body`: a request
@@ -707,21 +731,21 @@ impl Game<'_> {
     }
 
     /// What a build would be made with: the catalog mods turned on in the folder (`wanted`), and
-    /// with them the ones this app has that are still on (`build`, each `id@version`); and the
-    /// mods in the folder no build takes.
-    fn wanted_mods(&self) -> (BTreeSet<String>, Vec<String>, Vec<String>) {
+    /// with them the ones this app has that are still on (`build`, each `id@version`); and what
+    /// else is in the folder: the mods no build takes, and those too new for this one.
+    fn wanted_mods(&self) -> (BTreeSet<String>, Vec<String>, FolderMods) {
         let off = &self.settings.mods.disabled;
-        let (folder, untaken) = folder_mods_on(off);
-        let wanted: BTreeSet<String> = folder.keys().cloned().collect();
-        // The folder's version of a mod is the one asked for: it is the newer.
+        let folder = folder_mods_on(off);
+        let wanted: BTreeSet<String> = folder.on.keys().cloned().collect();
+        // The folder's version of a mod is the one asked for, not the app's.
         let mut build = built_catalog_mods();
         build.retain(|id, _| !off.contains(id));
-        build.extend(folder);
+        build.extend(folder.on.clone());
         let build = build
             .iter()
             .map(|(id, version)| mod_builds::named(id, version))
             .collect();
-        (wanted, build, untaken)
+        (wanted, build, folder)
     }
 
     /// The release a build is made of: the newest of this edition the update check found, else
@@ -741,11 +765,19 @@ impl Game<'_> {
     fn native_game(&self) -> Option<NativeGame> {
         let built = built_mods();
         let catalog = built_catalog_mods();
-        let (wanted, build, untaken) = self.wanted_mods();
+        let (wanted, build, folder) = self.wanted_mods();
+        let FolderMods {
+            untaken, too_new, ..
+        } = folder;
         let update = self.newer_release_version();
         let state = shared(&self.native_builds);
         let pending = state.pending.clone();
-        if built.is_empty() && wanted.is_empty() && untaken.is_empty() && pending.is_none() {
+        if built.is_empty()
+            && wanted.is_empty()
+            && untaken.is_empty()
+            && too_new.is_empty()
+            && pending.is_none()
+        {
             return None;
         }
         let mut game = NativeGame::default();
@@ -867,6 +899,14 @@ impl Game<'_> {
                     if one { "it" } else { "them" }
                 ),
             );
+        }
+        if !too_new.is_empty() {
+            title(&mut game, "Needs another version");
+            let named: Vec<_> = too_new
+                .iter()
+                .map(|(id, there, builds)| (title_of(id), there.clone(), builds.clone()))
+                .collect();
+            warning(&mut game, mod_builds::too_new_words(&named));
         }
         let to_do = missing || !leftover.is_empty();
         if building {
