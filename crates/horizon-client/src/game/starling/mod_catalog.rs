@@ -1899,6 +1899,10 @@ impl Game<'_> {
             self.settings.horizon.shader_profile.clear();
             self.settings.save(&Self::options_path());
         }
+        if self.settings.horizon.last_shader_pack == name {
+            self.settings.horizon.last_shader_pack.clear();
+            self.settings.save(&Self::options_path());
+        }
         self.settings.shader_packs =
             horizon_client::shader_pack_list::scan(&Self::shader_packs_dir());
     }

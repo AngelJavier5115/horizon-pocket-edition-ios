@@ -21,6 +21,8 @@ use crate::{
 };
 use std::rc::Rc;
 
+mod stepper;
+
 /// The screen's parts in GUI pixels. Down the left: the mark, the search
 /// field, the page list, and Undo and Done at the foot. On the right: the
 /// plate with the open page's name and its list, and the strip under it that
@@ -140,11 +142,6 @@ impl Columns {
             foot - FOOT_GAP - style::BUTTON_H
         };
         [self.side_x, y, style::CONTROL_W, style::BUTTON_H]
-    }
-    /// A row's control column: its button, tick box or slider.
-    pub(crate) fn track(&self) -> (f32, f32) {
-        let x = self.list_x + self.list_w - style::INSET - style::CONTROL_W;
-        (x, style::CONTROL_W)
     }
     /// A slider's value for the pointer at `x`: the handle's middle follows it.
     pub(crate) fn slider_at(&self, x: f32) -> f32 {
@@ -463,6 +460,8 @@ pub(crate) struct RowView<'a> {
     pub(crate) focused: bool,
     /// Its slider is being dragged.
     pub(crate) held: bool,
+    /// The slider's button the pointer is on (`Columns::stepper_at`).
+    pub(crate) step: Option<bool>,
     /// A key binding, drawn as a button rather than a value between arrows: whether it waits for
     /// its key.
     pub(crate) key: Option<bool>,
@@ -480,11 +479,12 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         hover,
         focused,
         held,
+        step,
         key,
     } = view;
     let rect = cols.row(y);
     let (tx, tw) = cols.track();
-    let right = tx + tw;
+    let right = cols.control_end();
     let control = [
         tx,
         y + (style::ROW - style::CONTROL_H) / 2.0,
@@ -527,6 +527,8 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     let soft = if live { style::soft() } else { style::muted() };
     let ty = y + ((style::ROW - 8.0) / 2.0).floor();
     let lit = live && (hover || held);
+    // A finger points at nothing until it presses: a phone shows every slider's track.
+    let open = active || crate::PHONE;
     let left = rect[0] + style::INSET;
     // An action (Calibrate...) is a button across the row, as vanilla's lists have them.
     if switch.is_none() && slider.is_none() && value.is_none() {
@@ -538,17 +540,20 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         // Where the control starts, and the value's text for a slider at rest.
         let start = match (switch, slider) {
             (Some(_), _) => right - style::CONTROL_H,
-            (None, Some(_)) if active => tx,
+            (None, Some(_)) if open => cols.control().0,
             (None, Some(_)) => right - vw,
             (None, None) => right - vw - 18.0,
         };
         match (switch, slider) {
             (Some(on), _) => style::checkbox(batch, atlas, right, y, on, live),
-            // A slider shows its track, the value on it, while it is pointed at, focused or held.
+            // A slider shows its track, the value on it, and its buttons while it is pointed at,
+            // focused or held.
             (None, Some(position)) => {
                 let value = Text::literal(value);
-                if active {
+                if open {
+                    let lit = lit && step.is_none();
                     style::slider(batch, atlas, control, &value, position, (lit, live));
+                    stepper::draw(batch, atlas, cols, y, position, (step, live));
                 } else {
                     batch.text_styled(atlas, &value, start, ty, soft, true);
                 }
@@ -2112,6 +2117,23 @@ impl<S: Screen> Shell<S> {
             }
         }
     }
+    /// The slider `row`, at `position` of its `steps`, one step on or back: its buttons and the
+    /// arrow keys.
+    fn step_slider(
+        &mut self,
+        s: &mut Settings,
+        row: S::Row,
+        (position, steps): (f32, Option<u32>),
+        cols: &Columns,
+        on: bool,
+    ) -> Vec<Output> {
+        let next = slider_step(position, steps, cols.track().1 + 8.0, on);
+        self.screen.slide(s, row, next);
+        self.did(&[DRAGGED]);
+        let mut outputs = vec![DRAGGED];
+        outputs.extend(self.screen.slider_released());
+        outputs
+    }
     /// What Tab steps through, in order, with where each is on screen (`reach`).
     fn focusables(
         &self,
@@ -2278,6 +2300,7 @@ impl<S: Screen> Shell<S> {
             hover,
             focused,
             held: self.dragging == Some(row.id),
+            step: (pointer.filter(|_| hover)).and_then(|(x, _)| cols.stepper_at(x)),
             key: row.binding().map(|_| waits),
         };
         self::row(batch, atlas, cols, y, &view);
@@ -2344,17 +2367,19 @@ impl<S: Screen + Default> Hosted for Shell<S> {
     }
     fn pressable_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool {
         let view = self.view(s, size);
-        self.row_at(&view, at).is_some_and(|(row, _)| {
-            !matches!(
-                row.value,
-                Value::Slider { .. } | Value::Note | Value::Read(_)
-            )
-        })
+        // A slider's buttons are pressed; its track is not.
+        self.row_at(&view, at)
+            .is_some_and(|(row, _)| match row.value {
+                Value::Slider { .. } => view.cols.stepper_at(at.0).is_some(),
+                Value::Note | Value::Read(_) => false,
+                _ => true,
+            })
     }
     fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool {
         let view = self.view(s, size);
-        self.row_at(&view, at)
-            .is_some_and(|(row, _)| matches!(row.value, Value::Slider { .. }))
+        view.cols.stepper_at(at.0).is_none()
+            && (self.row_at(&view, at))
+                .is_some_and(|(row, _)| matches!(row.value, Value::Slider { .. }))
     }
     fn discard_draw(&mut self) {
         self.frame_draw = None;
@@ -2573,6 +2598,17 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         {
             return self.reset(s, row.id);
         }
+        // A press on a slider's button takes it one step.
+        if let Value::Slider {
+            position, steps, ..
+        } = row.value
+            && let Some(on) = cols.stepper_at(x)
+        {
+            self.can_change_value = true;
+            let mut outputs = vec![CLICK];
+            outputs.extend(self.step_slider(s, row.id, (position, steps), &cols, on));
+            return outputs;
+        }
         // A press on the track sets the value there; on the name, only focuses.
         let track = (x >= cols.track().0).then(|| cols.slider_at(x));
         self.activate(s, row, shift, track, self.clicks_step)
@@ -2698,13 +2734,8 @@ impl<S: Screen + Default> Hosted for Shell<S> {
                 position, steps, ..
             } = row.value
         {
-            let width = view.cols.track().1 + 8.0;
-            let next = slider_step(position, steps, width, key == K::ArrowRight);
-            self.screen.slide(s, row.id, next);
-            self.did(&[DRAGGED]);
-            let mut outputs = vec![DRAGGED];
-            outputs.extend(self.screen.slider_released());
-            return outputs;
+            let on = key == K::ArrowRight;
+            return self.step_slider(s, row.id, (position, steps), &view.cols, on);
         }
         // A choice's `<` `>`: Left steps it back and Right on, as a Shift press and a press.
         if matches!(key, K::ArrowLeft | K::ArrowRight)

@@ -13,6 +13,8 @@ use std::{
 };
 use winit::{event::TouchPhase, keyboard::KeyCode};
 
+mod presets;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresetDialogState {
     pub is_copy: bool,
@@ -53,6 +55,10 @@ pub struct TouchUi {
     pub preset_delete_armed: Option<String>,
     pub cached_presets: Vec<crate::android_controls::PresetMeta>,
     pub cached_presets_style: Option<crate::android_controls::ControlStyle>,
+    /// The files in the Controls folder that are in no list, and why.
+    pub skipped_presets: Vec<crate::android_controls::read::Skipped>,
+    /// The page of the presets list that is open (`presets::Place`).
+    pub presets_page: usize,
     slider_gesture: Option<(u64, [f32; 2], InGameMenuAction)>,
     pub sensitivity_dragging: bool,
     /// The pointer-size slider of the Aiming tab is being dragged.
@@ -133,6 +139,8 @@ impl Default for TouchUi {
             preset_delete_armed: None,
             cached_presets: Vec::new(),
             cached_presets_style: None,
+            skipped_presets: Vec::new(),
+            presets_page: 0,
             slider_gesture: None,
             sensitivity_dragging: false,
             pointer_size_dragging: false,
@@ -763,6 +771,8 @@ impl TouchUi {
     pub fn refresh_presets_cache(&mut self, style: crate::android_controls::ControlStyle) {
         self.cached_presets =
             crate::android_controls::Settings::list_presets(std::path::Path::new("."), style);
+        self.skipped_presets =
+            crate::android_controls::Settings::skipped_presets(std::path::Path::new("."), style);
         self.cached_presets_style = Some(style);
     }
     pub fn ensure_presets_cache(&mut self, style: crate::android_controls::ControlStyle) {
@@ -2018,12 +2028,13 @@ impl TouchUi {
     /// What a tap on the hub can change: the floating menu, its tab, the presets list and dialog,
     /// the keyboard. The hub answers a finger on an empty part of it with `Close` as well, and
     /// the game clicks only when this changed or another action came.
-    pub fn hub_state(&self) -> (bool, bool, u8, bool, bool, bool, bool) {
+    pub fn hub_state(&self) -> (bool, bool, u8, bool, usize, bool, bool, bool) {
         (
             self.expanded,
             self.floating_menu,
             self.hub_tab,
             self.presets_modal_open,
+            self.presets_page,
             self.preset_dialog.is_some(),
             self.keyboard.is_some(),
             self.preset_delete_armed.is_some(),
@@ -2597,59 +2608,7 @@ impl TouchUi {
             if phase != TouchPhase::Started {
                 return Some(InGameMenuAction::Close);
             }
-            self.ensure_presets_cache(settings.control_style);
-            let mdw = (w - 24.0).clamp(320.0, 520.0);
-            let mdh = (h - 18.0).clamp(248.0, 360.0);
-            let mdx = (w - mdw) * 0.5;
-            let mdy = (h - mdh) * 0.5;
-            // A delete waits for its second tap only until the next tap elsewhere.
-            let armed = self.preset_delete_armed.take();
-            if !inside([mdx, mdy, mdw, mdh]) || inside([mdx + mdw - 78.0, mdy + 10.0, 64.0, 28.0]) {
-                self.presets_modal_open = false;
-                return Some(InGameMenuAction::Close);
-            }
-            let list_y = mdy + 48.0;
-            let row_h = 46.0;
-            let max_rows = ((mdh - 60.0) / (row_h + 6.0)).floor().max(1.0) as usize;
-            let presets = self.cached_presets.clone();
-            for (idx, preset) in presets.iter().take(max_rows).enumerate() {
-                let ry = list_y + idx as f32 * (row_h + 6.0);
-                let row_r = [mdx + 14.0, ry, mdw - 28.0, row_h];
-                let copy_r = [row_r[0] + row_r[2] - 68.0, ry + 8.0, 60.0, 30.0];
-                let edit_r = [row_r[0] + row_r[2] - 104.0, ry + 8.0, 30.0, 30.0];
-                let delete_r = [row_r[0] + row_r[2] - 140.0, ry + 8.0, 30.0, 30.0];
-                if !preset.is_default && inside(delete_r) {
-                    if armed.as_deref() == Some(preset.id.as_str()) {
-                        return Some(InGameMenuAction::DeletePreset(preset.id.clone()));
-                    }
-                    self.preset_delete_armed = Some(preset.id.clone());
-                    return Some(InGameMenuAction::Close);
-                }
-                if inside(copy_r) {
-                    self.preset_dialog = Some(PresetDialogState {
-                        is_copy: true,
-                        target_id: preset.id.clone(),
-                        name_input: format!("{} Copy", preset.name),
-                        desc_input: preset.description.clone(),
-                        editing_desc: false,
-                    });
-                    return Some(InGameMenuAction::Close);
-                }
-                if !preset.is_default && inside(edit_r) {
-                    self.preset_dialog = Some(PresetDialogState {
-                        is_copy: false,
-                        target_id: preset.id.clone(),
-                        name_input: preset.name.clone(),
-                        desc_input: preset.description.clone(),
-                        editing_desc: false,
-                    });
-                    return Some(InGameMenuAction::Close);
-                }
-                if inside(row_r) {
-                    return Some(InGameMenuAction::SelectPreset(preset.id.clone()));
-                }
-            }
-            return Some(InGameMenuAction::Close);
+            return Some(self.press_presets((w, h), p, settings));
         }
 
         // 3. Main Horizon Control Hub Dialog
@@ -2915,6 +2874,7 @@ impl TouchUi {
                 if inside([cx + half_w + 10.0, act_y, half_w, 44.0]) {
                     self.refresh_presets_cache(settings.control_style);
                     self.presets_modal_open = true;
+                    self.presets_page = 0;
                     return Some(InGameMenuAction::Close);
                 }
 
@@ -4390,170 +4350,9 @@ impl TouchUi {
             ui.rounded(track_x, thumb_y, 3.0, thumb_h, 1.5, accent_hi);
         }
 
-        // Preset Management Sub-Modal (when self.presets_modal_open == true)
+        // The list of control layouts (presets.rs).
         if self.presets_modal_open {
-            ui.fill(0.0, 0.0, w, h, rgba(5, 4, 12, 195));
-            let mdw = (w - 24.0).clamp(320.0, 520.0);
-            let mdh = (h - 18.0).clamp(248.0, 360.0);
-            let mdx = (w - mdw) * 0.5;
-            let mdy = (h - mdh) * 0.5;
-            ui.rounded(mdx, mdy, mdw, mdh, 18.0, surface_bg);
-            ui.stroke_rounded(mdx, mdy, mdw, mdh, 18.0, 1.5, accent);
-            ui.text(
-                Face::SemiBold,
-                13.0,
-                mdx + 16.0,
-                mdy + 10.0,
-                text_c,
-                &format!("{} — Control Presets", settings.control_style.label()),
-            );
-            ui.text(
-                Face::Regular,
-                9.2,
-                mdx + 16.0,
-                mdy + 27.0,
-                muted_c,
-                &format!(
-                    "Independent presets stored in controls/{}/",
-                    settings.control_style.storage_subdir()
-                ),
-            );
-            let back_r = [mdx + mdw - 78.0, mdy + 10.0, 64.0, 28.0];
-            ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, card_bg);
-            ui.border(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, border_c);
-            ui.centered_fit(Face::SemiBold, 10.5, back_r, text_c, "Back");
-
-            let list_y = mdy + 48.0;
-            let row_h = 46.0;
-            let max_rows = ((mdh - 60.0) / (row_h + 6.0)).floor().max(1.0) as usize;
-            let fallback_presets;
-            let presets_slice = if self.cached_presets_style == Some(settings.control_style)
-                && !self.cached_presets.is_empty()
-            {
-                &self.cached_presets
-            } else {
-                fallback_presets = crate::android_controls::Settings::list_presets(
-                    std::path::Path::new("."),
-                    settings.control_style,
-                );
-                &fallback_presets
-            };
-            for (idx, preset) in presets_slice.iter().take(max_rows).enumerate() {
-                let ry = list_y + idx as f32 * (row_h + 6.0);
-                let row_r = [mdx + 14.0, ry, mdw - 28.0, row_h];
-                let sel = settings.preset_id.eq_ignore_ascii_case(&preset.id);
-                ui.rounded(
-                    row_r[0],
-                    row_r[1],
-                    row_r[2],
-                    row_r[3],
-                    11.0,
-                    if sel { card_sel } else { card_bg },
-                );
-                ui.stroke_rounded(
-                    row_r[0],
-                    row_r[1],
-                    row_r[2],
-                    row_r[3],
-                    11.0,
-                    if sel { 1.6 } else { 1.0 },
-                    if sel { accent } else { border_c },
-                );
-                let rx = row_r[0] + 12.0;
-                let rcy = ry + 16.0;
-                ui.stroke_rounded(
-                    rx,
-                    rcy,
-                    14.0,
-                    14.0,
-                    7.0,
-                    1.5,
-                    if sel { accent_hi } else { muted_c },
-                );
-                if sel {
-                    ui.rounded(rx + 3.5, rcy + 3.5, 7.0, 7.0, 3.5, accent_hi);
-                }
-                let title = if preset.is_default {
-                    format!("{} (Protected Default)", preset.name)
-                } else {
-                    preset.name.clone()
-                };
-                ui.text(
-                    Face::SemiBold,
-                    11.0,
-                    row_r[0] + 34.0,
-                    ry + 6.0,
-                    text_c,
-                    &title,
-                );
-                ui.text(
-                    Face::Regular,
-                    9.0,
-                    row_r[0] + 34.0,
-                    ry + 24.0,
-                    muted_c,
-                    &preset.description,
-                );
-
-                if !preset.is_default {
-                    let edit_r = [row_r[0] + row_r[2] - 104.0, ry + 8.0, 30.0, 30.0];
-                    ui.rounded(edit_r[0], edit_r[1], edit_r[2], edit_r[3], 8.0, surface_bg);
-                    ui.border(edit_r[0], edit_r[1], edit_r[2], edit_r[3], 8.0, border_c);
-                    ui.icon(
-                        Icon::Pencil,
-                        edit_r[0] + 7.0,
-                        edit_r[1] + 7.0,
-                        16.0,
-                        accent_hi,
-                    );
-                    // Delete: a first tap turns it red, a second one deletes.
-                    let armed = self.preset_delete_armed.as_deref() == Some(preset.id.as_str());
-                    let delete_r = [row_r[0] + row_r[2] - 140.0, ry + 8.0, 30.0, 30.0];
-                    let danger = rgba(230, 72, 72, 255);
-                    ui.rounded(
-                        delete_r[0],
-                        delete_r[1],
-                        delete_r[2],
-                        delete_r[3],
-                        8.0,
-                        if armed { danger } else { surface_bg },
-                    );
-                    ui.border(
-                        delete_r[0],
-                        delete_r[1],
-                        delete_r[2],
-                        delete_r[3],
-                        8.0,
-                        if armed { danger } else { border_c },
-                    );
-                    ui.icon(
-                        Icon::Trash,
-                        delete_r[0] + 7.0,
-                        delete_r[1] + 7.0,
-                        16.0,
-                        if armed { text_c } else { danger },
-                    );
-                }
-
-                let copy_r = [row_r[0] + row_r[2] - 68.0, ry + 8.0, 60.0, 30.0];
-                ui.rounded(copy_r[0], copy_r[1], copy_r[2], copy_r[3], 8.0, card_sel);
-                ui.border(copy_r[0], copy_r[1], copy_r[2], copy_r[3], 8.0, accent);
-                ui.icon(
-                    Icon::Copy,
-                    copy_r[0] + 7.0,
-                    copy_r[1] + 8.0,
-                    14.0,
-                    accent_hi,
-                );
-                ui.text(
-                    Face::SemiBold,
-                    9.8,
-                    copy_r[0] + 24.0,
-                    copy_r[1] + 7.0,
-                    text_c,
-                    "Copy",
-                );
-            }
+            self.draw_presets(&mut ui, settings);
         }
 
         // Copy / Edit Preset Name & Description Dialog

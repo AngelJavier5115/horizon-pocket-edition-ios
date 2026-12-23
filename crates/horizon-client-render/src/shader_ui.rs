@@ -622,11 +622,13 @@ impl shell::Screen for ShaderScreen {
                 let Some(p) = s.shader_packs.get(usize::from(i)) else {
                     return Vec::new();
                 };
-                s.horizon.shader_pack = if s.horizon.shader_pack == p.key {
-                    String::new()
+                if s.horizon.shader_pack == p.key {
+                    // The Shaders switch can bring it back.
+                    s.horizon.switch_shaders();
                 } else {
-                    p.key.clone()
-                };
+                    s.horizon.shader_pack = p.key.clone();
+                    s.horizon.last_shader_pack.clear();
+                }
                 // A pack starts on Auto (the empty profile) and lists its own profiles.
                 s.horizon.shader_profile.clear();
                 self.refresh_profiles(s);

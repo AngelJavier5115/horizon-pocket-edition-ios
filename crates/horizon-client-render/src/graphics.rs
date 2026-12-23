@@ -1136,6 +1136,8 @@ pub struct Graphics {
     /// not `shaderPack`, which versions before the clean-room rewrite saved and which stays
     /// ignored.
     pub shader_pack: String,
+    /// The pack the Shaders switch brings back (`switch_shaders`), while none is picked.
+    pub last_shader_pack: String,
     /// The picked `shaders/` pack's profile (`profile.<name>`): empty for
     /// `HORIZON_SHADER_PROFILE`'s, `default` for the pack's own defaults.
     pub shader_profile: String,
@@ -1251,6 +1253,7 @@ impl Graphics {
             hdr_smooth_gradients: true,
             ray_tracing: false,
             shader_pack: String::new(),
+            last_shader_pack: String::new(),
             shader_profile: String::new(),
         }
     }
@@ -1390,6 +1393,17 @@ impl Graphics {
             ..before.clone()
         }
     }
+    /// The Shaders switch: turns the picked pack off and keeps it, or turns the kept one on,
+    /// with the profile it had. False when there is none to turn on.
+    pub fn switch_shaders(&mut self) -> bool {
+        if self.shader_pack.is_empty() {
+            self.shader_pack = std::mem::take(&mut self.last_shader_pack);
+            !self.shader_pack.is_empty()
+        } else {
+            self.last_shader_pack = std::mem::take(&mut self.shader_pack);
+            true
+        }
+    }
     pub fn parse(text: &str) -> Self {
         let mut g = Self::default();
         // UI Brightness: `hdrUiNits`, else an older file's share of Paper White.
@@ -1508,6 +1522,7 @@ impl Graphics {
                 "shaders" if g.shader_pack.is_empty() && value != "off" => {
                     g.shader_pack = value.to_owned()
                 }
+                "lastShaderPack" => g.last_shader_pack = value.to_owned(),
                 "shadersProfile" => g.shader_profile = value.to_owned(),
                 "overlay" => {
                     g.overlay = match value {
@@ -1596,6 +1611,9 @@ impl Graphics {
             self.parallel_tick.name(),
             bool_text(self.ray_tracing),
         );
+        if !self.last_shader_pack.is_empty() {
+            text += &format!("lastShaderPack:{}\n", self.last_shader_pack);
+        }
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
@@ -2010,6 +2028,22 @@ mod tests {
         assert_eq!(watch.step(Drawing, at(3001)), Keep);
     }
 
+    /// Issue 47: one switch turns shaders off and the same pack back on, over a restart too.
+    #[test]
+    fn the_shaders_switch_brings_the_same_pack_back() {
+        let mut g = Graphics::default();
+        assert!(!g.switch_shaders(), "none was ever picked");
+        assert_eq!(g, Graphics::default());
+        g.shader_pack = "BSL_v10.zip".into();
+        g.shader_profile = "LOW".into();
+        let on = g.clone();
+        assert!(g.switch_shaders());
+        assert_eq!(g.shader_pack, "");
+        let mut g = Graphics::parse(&g.serialize());
+        assert!(g.switch_shaders());
+        assert_eq!(g, on);
+    }
+
     /// A start that finds the marker (a pack ran when the last one ended) starts without the
     /// pack, saved so the next does not load it either, with its profile kept, and says which.
     #[test]
@@ -2175,6 +2209,7 @@ mod tests {
             hdr_smooth_gradients: false,
             ray_tracing: true,
             shader_pack: "Golden Hour".into(),
+            last_shader_pack: "BSL_v10.zip".into(),
             shader_profile: "LOW".into(),
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);

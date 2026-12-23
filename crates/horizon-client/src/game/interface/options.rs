@@ -1031,8 +1031,8 @@ impl Game<'_> {
             .and_then(|w| w.current_monitor())
             .and_then(|m| m.refresh_rate_millihertz())
             .map_or(60.0, |mhz| f64::from(mhz) / 1000.0);
-        let generated = self.settings.horizon.frame_generation
-            != horizon_client::graphics::FrameGeneration::Off;
+        // Not while it rests: the real frames are all there are (`gfx::Resting`).
+        let generated = (self.renderer.as_ref()).is_some_and(|r| r.frame_generation_runs());
         let (counting, scene, pack) = self.cap_pacing_frame();
         // What each cap and pack ended on, kept between starts (`CapPacing::learned`).
         const CAP_PACING_FILE: &str = "horizon-cap-pacing.txt";
@@ -1082,6 +1082,22 @@ impl Game<'_> {
         }
         pacing.started(std::time::Instant::now());
         true
+    }
+
+    /// Horizon PE: tells the player why frame generation rests, once each time it is turned on
+    /// (`gfx::Resting`): it looked broken, or was blamed for a slow game (issue 47).
+    pub(super) fn tell_frame_generation_rests(&mut self) {
+        use horizon_client::gfx::Resting;
+        let Some(why) = (self.renderer.as_mut()).and_then(|r| r.frame_generation_resting()) else {
+            return;
+        };
+        let words = lang::get(match why {
+            Resting::KeepsUp => {
+                "Frame Generation is waiting: the game already keeps up with your screen."
+            }
+            Resting::Slower => "Frame Generation is resting: it would make the game slower here.",
+        });
+        self.system_message(horizon_client::text::Text::literal(words));
     }
 
     /// Horizon PE: what `display_paced`'s frame cap pacing (`window::CapPacing`) is told of this

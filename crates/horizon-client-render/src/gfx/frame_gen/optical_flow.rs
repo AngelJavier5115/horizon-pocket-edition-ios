@@ -53,6 +53,8 @@ struct Params {
     frame_index: u32,
     transfer_function: u32,
     min_max_luminance: [f32; 2],
+    step: i32,
+    _pad: i32,
 }
 
 struct Pipelines {
@@ -78,6 +80,7 @@ struct Frame {
 
 pub struct OpticalFlow {
     display: [u32; 2],
+    step: u32,
     pipelines: Pipelines,
     /// One per level, the level's constants (the passes outside the search use level 0's).
     params: Vec<wgpu::Buffer>,
@@ -164,8 +167,9 @@ fn whole(b: &wgpu::Buffer) -> wgpu::BindingResource<'_> {
 }
 
 impl OpticalFlow {
-    /// For frames of `display` size.
-    pub fn new(device: &wgpu::Device, display: [u32; 2]) -> Self {
+    /// For frames of `picture` size, seen `step` times smaller each way (1: as they are).
+    pub fn new(device: &wgpu::Device, picture: [u32; 2], step: u32) -> Self {
+        let display = picture.map(|v| (v / step).max(1));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Optical flow"),
             source: wgpu::ShaderSource::Wgsl(include_str!("optical_flow.wgsl").into()),
@@ -322,6 +326,7 @@ impl OpticalFlow {
         );
         Self {
             display,
+            step,
             pipelines,
             params,
             frames,
@@ -340,7 +345,7 @@ impl OpticalFlow {
         }
     }
 
-    /// The flow from the previous call's `color` to this one's. `color`: `display` size,
+    /// The flow from the previous call's `color` to this one's. `color`: `picture` size,
     /// a float texture holding Horizon's frame (gamma-encoded RGB, the swapchain's
     /// values: AMD's SDR back buffer). `reset`: the previous frame is unrelated (first
     /// frame, resize, teleport).
@@ -373,6 +378,8 @@ impl OpticalFlow {
                 frame_index: self.frame_index,
                 transfer_function: 0,
                 min_max_luminance: [0.0, 1.0],
+                step: self.step as i32,
+                _pad: 0,
             };
             queue.write_buffer(buffer, 0, bytemuck::bytes_of(&params));
         }
@@ -453,6 +460,11 @@ impl OpticalFlow {
         }
         drop(pass);
         self.resource_frame = (self.resource_frame + 1) % 16;
+    }
+
+    /// The size the frames are seen at, whose pixels the vectors are in.
+    pub fn size(&self) -> [u32; 2] {
+        self.display
     }
 
     /// This frame's vectors, one per `BLOCK_SIZE` block: `Rg32Sint`, the display size
@@ -656,36 +668,44 @@ pub(super) mod tests {
         let Some((device, queue)) = device() else {
             return;
         };
+        // As they are, and seen at half the size, as on a phone.
+        for step in [1, 2] {
+            finds_a_shift(&device, &queue, step);
+        }
+    }
+
+    fn finds_a_shift(device: &wgpu::Device, queue: &wgpu::Queue, step: u32) {
         let size = [512, 288];
-        let still = upload(&device, &queue, size, &pattern(size, 1, [0, 0]));
-        let moved = upload(&device, &queue, size, &pattern(size, 1, [16, 8]));
+        let still = upload(device, queue, size, &pattern(size, 1, [0, 0]));
+        let moved = upload(device, queue, size, &pattern(size, 1, [16, 8]));
         // Scene changes are told by the luma's histogram: a much darker frame.
         let dark: Vec<u8> = pattern(size, 2, [0, 0]).iter().map(|v| v / 5).collect();
-        let other = upload(&device, &queue, size, &dark);
-        let mut flow = OpticalFlow::new(&device, size);
+        let other = upload(device, queue, size, &dark);
+        let mut flow = OpticalFlow::new(device, size, step);
         // The first 6 frames after a reset are scene changes.
-        run(&device, &queue, &mut flow, &still, true);
+        run(device, queue, &mut flow, &still, true);
         for _ in 0..6 {
-            run(&device, &queue, &mut flow, &still, false);
+            run(device, queue, &mut flow, &still, false);
         }
-        run(&device, &queue, &mut flow, &moved, false);
+        run(device, queue, &mut flow, &moved, false);
         let [w, h] = flow.flow_sizes[0];
-        let found = vectors(&device, &queue, &flow);
+        let found = vectors(device, queue, &flow);
         let inside: Vec<_> = (4..h - 4)
             .flat_map(|y| (4..w - 4).map(move |x| (x, y)))
             .map(|(x, y)| found[(y * w + x) as usize])
             .collect();
-        let right = inside.iter().filter(|v| **v == [-16, -8]).count();
+        let there = [-16, -8].map(|v| v / step as i32);
+        let right = inside.iter().filter(|v| **v == there).count();
         assert!(
             right * 10 >= inside.len() * 9,
             "{right} of {} blocks: {:?}",
             inside.len(),
             &inside[..8]
         );
-        assert_eq!(scd(&device, &queue, &flow) & 0xf, 0);
-        run(&device, &queue, &mut flow, &other, false);
-        assert_eq!(scd(&device, &queue, &flow) & 1, 1);
-        assert!(vectors(&device, &queue, &flow).iter().all(|v| *v == [0, 0]));
+        assert_eq!(scd(device, queue, &flow) & 0xf, 0);
+        run(device, queue, &mut flow, &other, false);
+        assert_eq!(scd(device, queue, &flow) & 1, 1);
+        assert!(vectors(device, queue, &flow).iter().all(|v| *v == [0, 0]));
     }
 
     #[test]
@@ -705,7 +725,7 @@ pub(super) mod tests {
             .flat_map(|_| [0, 0, 0, 255])
             .collect();
         let dark = upload(&device, &queue, size, &dark_pixels);
-        let mut flow = OpticalFlow::new(&device, size);
+        let mut flow = OpticalFlow::new(&device, size, 1);
         run(&device, &queue, &mut flow, &bright, true);
         for _ in 0..6 {
             run(&device, &queue, &mut flow, &bright, false);

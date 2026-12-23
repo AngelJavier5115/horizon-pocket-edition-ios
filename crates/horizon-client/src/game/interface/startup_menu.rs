@@ -758,7 +758,10 @@ impl Loading {
     /// The menu's margins in the frame `batch`, as the running game's menus have them
     /// (`Game::interface_batch`): the player's own and the notch's.
     fn menu_insets(&self, batch: &HudBatch) -> [f32; 4] {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         let editing = self.menu.options_open && self.menu.options.display_open();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let editing = false;
         super::hud_room::menu_margins(batch, &self.settings, editing)
     }
 

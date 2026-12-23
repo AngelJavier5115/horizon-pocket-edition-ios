@@ -41,6 +41,8 @@ pub use editor::{Editor, EditorDragKind, PickerStep};
 pub mod layout;
 /// Horizon PE: this port's own rules for the controls (pocket.rs).
 pub mod pocket;
+/// Horizon PE: reading a layout file, and why one can't be (read.rs).
+pub mod read;
 /// Horizon PE: a button's Single mode, and swipe presses that last while the finger is over the
 /// button (single.rs).
 mod single;

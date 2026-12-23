@@ -369,6 +369,66 @@ fn a_press_on_the_track_slides_and_on_the_name_only_focuses() {
     assert!(shell.release().is_none());
 }
 
+/// Issue 47: a finger on the track lands beside the step it wants; the buttons take one step, and
+/// a finger that lands on one scrolls the list or presses it, and never drags the slider.
+#[test]
+fn a_sliders_buttons_step_it_once() {
+    let mut s = Settings::default();
+    let mut shell = Shell::<Probe>::default();
+    let y = middle_of(&mut shell, SLIDER, SIZE).1;
+    let cols = Columns::of(SIZE.0, SIZE.1);
+    let [back, on] = cols.steppers(y).map(|[x, _, w, _]| (x + w / 2.0, y));
+    let end = (cols.list_x + cols.list_w - 1.0, y);
+    let mut at = |shell: &mut Shell<Probe>, at| shell.click(&mut s, at, SIZE, false, false, false);
+    for press in [on, on, end] {
+        assert_eq!(at(&mut shell, press), [CLICK, DRAGGED]);
+        assert!(shell.release().is_none(), "the slider isn't held");
+    }
+    assert!((shell.screen.slider - 0.3).abs() < 1e-6);
+    at(&mut shell, back);
+    assert!((shell.screen.slider - 0.2).abs() < 1e-6);
+    // It stops at its ends.
+    for _ in 0..12 {
+        at(&mut shell, back);
+    }
+    assert_eq!(shell.screen.slider, 0.0);
+    let s = Settings::default();
+    let track = cols.track();
+    for button in [back, on] {
+        assert!(!shell.slider_at(&s, SIZE, button));
+        assert!(shell.pressable_at(&s, SIZE, button));
+    }
+    for x in [track.0, track.0 + track.1 / 2.0, track.0 + track.1] {
+        assert!(shell.slider_at(&s, SIZE, (x, y)));
+        assert!(!shell.pressable_at(&s, SIZE, (x, y)));
+    }
+    let name = (cols.list_x + 4.0, y);
+    assert!(shell.slider_at(&s, SIZE, name) && !shell.pressable_at(&s, SIZE, name));
+}
+
+/// The control leaves the row's name its room, and is never narrower than the page list.
+#[test]
+fn a_sliders_control_fits_its_row() {
+    for (w, h) in [
+        (640.0, 360.0),
+        (499.0, 257.0),
+        (427.0, 240.0),
+        (320.0, 240.0),
+    ] {
+        let cols = Columns::of(w, h);
+        let ((x, width), (track, tw)) = (cols.control(), cols.track());
+        let [back, on] = cols.steppers(100.0);
+        assert!(back[0] == x && on[0] + on[2] == x + width, "{w}");
+        assert!(back[0] + back[2] < track && track + tw < on[0], "{w}");
+        assert!(tw >= 70.0 && x > cols.list_x, "{w}: {tw}");
+        // A controller's focus is on the row's middle.
+        let middle = cols.list_x + cols.list_w / 2.0;
+        assert!(w < 400.0 || cols.stepper_at(middle).is_none(), "{w}");
+        assert_eq!(cols.stepper_at(track), None);
+        assert_eq!(cols.stepper_at(track + tw), None);
+    }
+}
+
 #[test]
 fn the_keyboard_walks_the_live_rows_past_the_view_and_presses_them() {
     let mut s = Settings::default();

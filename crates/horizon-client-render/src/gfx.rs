@@ -429,6 +429,7 @@ mod entity_source;
 pub mod external;
 mod flat;
 mod frame_gen;
+pub use frame_gen::Resting;
 mod frustum;
 mod gpu_culling;
 mod hdr;
@@ -7517,7 +7518,7 @@ impl Renderer {
     /// native observers of the CPU entity stream retain their existing fallback.
     pub fn skins_entities(&self) -> bool {
         self.entity_skin.is_some()
-            && !self.frame_gen.on
+            && !self.frame_gen.wanted()
             && self.pack_post.as_ref().is_none_or(|(_, post)| {
                 post.as_ref().is_some_and(|post| post.skins_entities())
                     && !native_render::needs().entity_spans
@@ -7534,16 +7535,6 @@ impl Renderer {
         self.skins_entities() && !self.improved_transparency && self.pack_post.is_none()
     }
 
-    pub fn frame_generation_share(&self) -> Option<f32> {
-        self.frame_gen.made_share
-    }
-    /// Frame generation on or off (FSR 3.1's frame interpolation).
-    pub fn set_frame_generation(&mut self, on: bool) {
-        if !on {
-            self.frame_gen.stop();
-        }
-        self.frame_gen.on = on;
-    }
     /// `upscale`: output pixels per rendered pixel, for TAA to rebuild (1: native).
     /// `sharpness`: how much TAA's upscaled picture is sharpened, 0..=1.
     pub fn set_world_post(
@@ -8602,7 +8593,7 @@ impl Renderer {
         // Frame generation: its present thread acquires and presents, this frame draws
         // into frames of its own. Not over menus that blur the frame, a shader pack's
         // own post passes, HDR (or the 16-bit frame it was started with) or the title screen.
-        let fg = self.frame_gen.on
+        let fg_fits = self.frame_gen.on
             && !self.frame_gen.paused
             && self.hdr.is_none()
             && self.output.frame.format == self.config.format.remove_srgb_suffix()
@@ -8612,6 +8603,7 @@ impl Renderer {
             && self.native.as_ref().is_none_or(|n| n.post.is_none())
             && (self.surface.is_none()
                 || self.config.usage.contains(wgpu::TextureUsages::COPY_DST));
+        let fg = fg_fits && self.frame_gen.wanted();
         if !fg {
             self.frame_gen.stop();
         }
@@ -12772,6 +12764,7 @@ impl Renderer {
         } else if let Some((real, generated)) = fg_frames {
             self.frame_gen.present(real, generated, fg_made);
         }
+        self.frame_gen.shown(fg_fits, &self.window);
         if self.surface.is_none() {
             // No swapchain paces offscreen frames: keep two on the GPU at most.
             self.in_flight.push_back(submission);

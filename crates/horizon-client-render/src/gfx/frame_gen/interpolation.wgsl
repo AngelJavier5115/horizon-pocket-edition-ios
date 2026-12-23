@@ -38,7 +38,7 @@ struct Params {
     device_to_view: vec4<f32>,
     render_size: vec2<i32>,
     display_size: vec2<i32>,
-    // FSR's jitterOffset: render pixels.
+    // FSR's jitterOffset: the depth's pixels.
     jitter: vec2<f32>,
     optical_flow_scale: vec2<f32>,
     // GetOpticalFlowSize2.
@@ -47,7 +47,10 @@ struct Params {
     tan_half_fov: f32,
     // A mip level's size, for the pyramid passes.
     level_size: vec2<i32>,
-    _pad: vec2<u32>,
+    // Horizon PE: every how many of the depth's pixels, each way, one is looked at
+    // (`render_size` of them); 1: every one.
+    depth_step: i32,
+    _pad: i32,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -323,19 +326,24 @@ fn has_scene_changed() -> bool {
 // ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h, with the
 // motion vectors computed from the depth and the camera.
 fn camera_motion_vector(p: vec2<i32>, depth: f32) -> vec2<f32> {
-    let size = vec2<f32>(params.render_size);
-    let uv = (vec2<f32>(p) + 0.5) / size - params.jitter / size;
+    let size = vec2<f32>(textureDimensions(input_depth));
+    let uv = (vec2<f32>(depth_texel(p)) + 0.5) / size - params.jitter / size;
     let ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let previous = params.reproject * vec4(ndc, depth, 1.0);
     let previous_uv = vec2(0.5, -0.5) * previous.xy / previous.w + 0.5;
     return previous_uv - uv;
 }
 
+// The depth's pixel looked at for `p` (`depth_step`).
+fn depth_texel(p: vec2<i32>) -> vec2<i32> {
+    return p * params.depth_step + params.depth_step / 2;
+}
+
 fn load_input_depth(p: vec2<i32>) -> f32 {
     if !is_on_screen(p, params.render_size) {
         return 0.0;
     }
-    return textureLoad(input_depth, p, 0).r;
+    return textureLoad(input_depth, depth_texel(p), 0).r;
 }
 
 @compute @workgroup_size(8, 8)
@@ -360,7 +368,7 @@ fn prepare_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    let object = textureLoad(object_motion, nearest_coord, 0);
+    let object = textureLoad(object_motion, depth_texel(nearest_coord), 0);
     var mv = camera_motion_vector(nearest_coord, load_input_depth(nearest_coord));
     if object.z > 0.5 {
         mv = object.xy;
@@ -457,7 +465,10 @@ fn game_motion_vector_field_pass(@builtin(global_invocation_id) gid: vec3<u32>) 
         var primary_hits = 0u;
         let step_scale = length(1.0 / size);
         let step_mv = normalize(mv);
-        let break_dist = min(length(half_mv), length(vec2(0.5, 0.5)));
+        // Horizon PE: as far as the motion goes, so the slower the game, the longer: on a phone
+        // (the only one with a step) it goes 48 pixels at the most, and the pyramid fills the rest.
+        let reach = select(length(vec2(0.5, 0.5)), 48.0 * step_scale, params.depth_step > 1);
+        let break_dist = min(length(half_mv), reach);
         for (var s = step_scale; s <= break_dist && write_secondary; s += step_scale) {
             let secondary_uv = interpolated_uv - step_mv * s;
             let sb = bilinear(secondary_uv, params.render_size);
@@ -653,6 +664,14 @@ struct SourceColor {
 
 fn sample_bilinear(is_current: bool, uv: vec2<f32>, mv: vec2<f32>) -> SourceColor {
     let size = params.display_size;
+    let at = (uv + mv) * vec2<f32>(size);
+    // Horizon PE: all four texels on screen, the sampler blends them: one read for four.
+    if all(at >= vec2(0.5)) && all(at <= vec2<f32>(size) - 0.5) {
+        if is_current {
+            return SourceColor(textureSampleLevel(current_color, linear_clamp, uv + mv, 0.0).rgb, 1.0);
+        }
+        return SourceColor(textureSampleLevel(previous_color, linear_clamp, uv + mv, 0.0).rgb, 1.0);
+    }
     let b = bilinear(uv + mv, size);
     var color = vec3(0.0);
     var weight_sum = 0.0;

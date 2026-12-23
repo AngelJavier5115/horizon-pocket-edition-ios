@@ -967,12 +967,9 @@ impl Settings {
     pub fn load() -> Self {
         Self::load_from(std::path::Path::new("horizon-touch.json"))
     }
-    /// Horizon PE: a settings file read, a byte-order mark first dropped: a layout saved by
-    /// Notepad or sent by a chat app has one, and `serde_json` takes it for no JSON at all, so
-    /// the file was left out of the list without a word (issue 43).
+    /// Horizon PE: a settings file read (read.rs).
     fn parse_file(bytes: &[u8]) -> Option<Self> {
-        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-        serde_json::from_slice(bytes).ok()
+        super::read::read(bytes).ok()
     }
     pub fn load_from(path: &std::path::Path) -> Self {
         let mut s: Self = std::fs::read(path)

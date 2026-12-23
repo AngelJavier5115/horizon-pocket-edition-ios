@@ -38,6 +38,9 @@ struct Params {
     frame_index: u32,
     transfer_function: u32,
     min_max_luminance: vec2<f32>,
+    // Horizon PE: the picture's pixels, each way, in one of `display`'s.
+    step: i32,
+    _pad: i32,
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -178,7 +181,13 @@ fn prepare_luma(@builtin(global_invocation_id) gid: vec3<u32>) {
             if any(pos >= params.display) {
                 continue;
             }
-            let c = textureLoad(input_color, pos, 0).rgb;
+            var c = vec3(0.0);
+            for (var sy = 0; sy < params.step; sy++) {
+                for (var sx = 0; sx < params.step; sx++) {
+                    c += textureLoad(input_color, pos * params.step + vec2(sx, sy), 0).rgb;
+                }
+            }
+            c /= f32(params.step * params.step);
             var y_lum = 0.0;
             if params.transfer_function == 0u {
                 y_lum = dot(c, vec3(0.2126, 0.7152, 0.0722));

@@ -48,6 +48,9 @@ pub struct Inputs<'a> {
     /// plane, 0 at the far one), finite, jittered by `jitter`.
     pub depth: &'a wgpu::TextureView,
     pub render_size: [u32; 2],
+    /// What moved, and what a frame can't see, are found at `render_size` this many times
+    /// smaller each way (1: as it is).
+    pub step: u32,
     /// The projection's sub-pixel jitter this frame, in render pixels (FSR's
     /// `jitterOffset`); zero without TAA.
     pub jitter: [f32; 2],
@@ -67,6 +70,8 @@ pub struct Inputs<'a> {
     /// The optical flow from the previous frame's `color` to this one's
     /// (`OpticalFlow::vectors`, `scene_change`).
     pub flow_vectors: &'a wgpu::TextureView,
+    /// `OpticalFlow::size`.
+    pub flow_size: [u32; 2],
     pub scene_change: &'a wgpu::Buffer,
 }
 
@@ -84,7 +89,8 @@ struct Params {
     reset: u32,
     tan_half_fov: f32,
     level_size: [i32; 2],
-    _pad: [u32; 2],
+    depth_step: i32,
+    _pad: i32,
 }
 
 /// The game vector field pyramid's levels (`LoadInpaintedGameFieldMv`) and the
@@ -395,21 +401,18 @@ impl Interpolation {
             }));
             reset = true;
         }
-        if self
-            .render
-            .as_ref()
-            .is_none_or(|r| r.size != inputs.render_size)
-        {
-            self.render = Some(RenderTargets::new(device, inputs.render_size));
+        let render_size = inputs.render_size.map(|v| (v / inputs.step).max(1));
+        if self.render.as_ref().is_none_or(|r| r.size != render_size) {
+            self.render = Some(RenderTargets::new(device, render_size));
             reset = true;
         }
         let r = self.render.as_ref().expect("made above");
         let previous_texture = self.previous.as_ref().expect("made above");
         let previous = previous_texture.create_view(&Default::default());
         let display = self.display.map(|v| v as i32);
-        let render = inputs.render_size.map(|v| v as i32);
-        let flow_size = self
-            .display
+        let render = render_size.map(|v| v as i32);
+        let flow_size = inputs
+            .flow_size
             .map(|v| v.div_ceil(super::optical_flow::BLOCK_SIZE) as i32);
         let base = Params {
             reproject: inputs.reproject.to_cols_array_2d(),
@@ -422,12 +425,13 @@ impl Interpolation {
             render_size: render,
             display_size: display,
             jitter: inputs.jitter,
-            optical_flow_scale: self.display.map(|v| 1.0 / v as f32),
+            optical_flow_scale: inputs.flow_size.map(|v| 1.0 / v as f32),
             optical_flow_size: flow_size,
             reset: u32::from(reset),
             tan_half_fov: (0.5 * inputs.fov_y).tan() * render[0] as f32 / render[1].max(1) as f32,
             level_size: [0; 2],
-            _pad: [0; 2],
+            depth_step: inputs.step as i32,
+            _pad: 0,
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&base));
         let level_params = |buffers: &[wgpu::Buffer], sizes: &[[u32; 2]]| {
@@ -581,7 +585,7 @@ impl Interpolation {
             ],
         );
         let groups_for = |size: [u32; 2]| (size[0].div_ceil(8), size[1].div_ceil(8));
-        let (rx, ry) = groups_for(inputs.render_size);
+        let (rx, ry) = groups_for(render_size);
         let (dx, dy) = groups_for(self.display);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Frame interpolation"),
@@ -671,12 +675,14 @@ mod tests {
     /// a camera that moves by `reproject` each frame, and returns the mean error of the
     /// last made frame's interior against `expected`, and the last two real frames'.
     /// `object`: every pixel's own motion vector (UV), as if all of it moved on its own.
+    /// `step`: `Inputs::step`, and the optical flow's.
     fn interpolate(
         seed: u32,
         shifts: &[[i32; 2]],
         reproject: Mat4,
         object: Option<[f32; 2]>,
         expected: [i32; 2],
+        step: u32,
     ) -> Option<[f32; 3]> {
         let (device, queue) = of::device()?;
         let size = [512, 288];
@@ -739,7 +745,7 @@ mod tests {
             );
         }
         let object_motion = object_motion.create_view(&Default::default());
-        let mut flow = OpticalFlow::new(&device, size);
+        let mut flow = OpticalFlow::new(&device, size, step);
         let mut interpolation = Interpolation::new(&device, size);
         let frames: Vec<_> = shifts
             .iter()
@@ -786,6 +792,7 @@ mod tests {
                     color,
                     depth: &depth,
                     render_size: size,
+                    step,
                     jitter: [0.0; 2],
                     reproject: if i == 0 { Mat4::IDENTITY } else { reproject },
                     object_motion: &object_motion,
@@ -794,6 +801,7 @@ mod tests {
                     fov_y: 1.2,
                     reset: i == 0,
                     flow_vectors: flow.vectors(),
+                    flow_size: flow.size(),
                     scene_change: flow.scene_change(),
                 },
             );
@@ -835,17 +843,19 @@ mod tests {
         let _gpu = crate::gfx::test_gpu::lock();
         let mut shifts = vec![[0, 0]; 20];
         shifts.push([16, 8]);
-        let Some([made, previous, current]) =
-            interpolate(100, &shifts, Mat4::IDENTITY, None, [8, 4])
-        else {
-            return;
-        };
-        // Where the still camera's two colours happen to be the same primary (a third of
-        // the pixels), FSR keeps the game's vectors.
-        assert!(
-            made * 3.0 < previous.min(current),
-            "{made} against {previous} and {current}"
-        );
+        for step in [1, 2] {
+            let Some([made, previous, current]) =
+                interpolate(100, &shifts, Mat4::IDENTITY, None, [8, 4], step)
+            else {
+                return;
+            };
+            // Where the still camera's two colours happen to be the same primary (a third of
+            // the pixels), FSR keeps the game's vectors.
+            assert!(
+                made * 3.0 < previous.min(current) * step as f32,
+                "step {step}: {made} against {previous} and {current}"
+            );
+        }
     }
 
     /// The camera turning: the game's motion vectors put the made frame halfway.
@@ -856,14 +866,17 @@ mod tests {
         // What is at a pixel now was 16 pixels to its right last frame.
         let reproject = Mat4::from_translation(glam::Vec3::new(32.0 / size[0], 0.0, 0.0));
         let shifts = [[0, 0], [-16, 0], [-32, 0], [-48, 0]];
-        let Some([made, previous, current]) = interpolate(1, &shifts, reproject, None, [-40, 0])
-        else {
-            return;
-        };
-        assert!(
-            made * 4.0 < previous.min(current),
-            "{made} against {previous} and {current}"
-        );
+        for step in [1, 2] {
+            let Some([made, previous, current]) =
+                interpolate(1, &shifts, reproject, None, [-40, 0], step)
+            else {
+                return;
+            };
+            assert!(
+                made * 4.0 < previous.min(current) * step as f32,
+                "step {step}: {made} against {previous} and {current}"
+            );
+        }
     }
 
     /// Something moving on its own with its own motion vectors (the camera still): the
@@ -874,14 +887,16 @@ mod tests {
         let size = [512.0, 288.0];
         let shifts = [[0, 0], [16, 8], [32, 16], [48, 24]];
         let mv = [-16.0 / size[0], -8.0 / size[1]];
-        let Some([made, previous, current]) =
-            interpolate(1, &shifts, Mat4::IDENTITY, Some(mv), [40, 20])
-        else {
-            return;
-        };
-        assert!(
-            made * 4.0 < previous.min(current),
-            "{made} against {previous} and {current}"
-        );
+        for step in [1, 2] {
+            let Some([made, previous, current]) =
+                interpolate(1, &shifts, Mat4::IDENTITY, Some(mv), [40, 20], step)
+            else {
+                return;
+            };
+            assert!(
+                made * 4.0 < previous.min(current) * step as f32,
+                "step {step}: {made} against {previous} and {current}"
+            );
+        }
     }
 }
