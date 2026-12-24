@@ -80,6 +80,22 @@ jobs:
               echo "Generated CPAL backend does not include the live iOS session snapshot"
               exit 1
             }
+            grep -q 'struct RnNoiseProcessor' "$generated_audio" || {
+              echo "RNNoise processor is missing from the generated microphone backend"
+              exit 1
+            }
+            grep -q 'crate::voice_chat::engine::noise_suppression_enabled()' "$generated_audio" || {
+              echo "RNNoise setting is not connected to the microphone backend"
+              exit 1
+            }
+            grep -q 'nnnoiseless = "0.5.2"' crates/horizon-client/Cargo.toml || {
+              echo "Pinned pure-Rust RNNoise dependency is missing"
+              exit 1
+            }
+            grep -q 'NoiseSuppression' crates/horizon-client/src/voice_chat/engine/ui/mod.rs || {
+              echo "RNNoise toggle is missing from the voice settings UI"
+              exit 1
+            }
       - run:
           name: Compile Horizon PE and JK Voice Chat for iOS
           no_output_timeout: 30m
