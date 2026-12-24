@@ -88,6 +88,36 @@ def main() -> None:
         shutil.rmtree(voice)
     shutil.copytree(work / "src/engine", voice / "engine")
 
+    # Publish the raw microphone peak independently from VAD-gated samples.
+    native_audio = voice / "engine/audio/native.rs"
+    replace_once(native_audio,
+        "use std::sync::{Arc, Condvar, Mutex, OnceLock};\n",
+        "use std::sync::{Arc, Condvar, Mutex, OnceLock};\n"
+        "use std::sync::atomic::{AtomicU32, Ordering};\n")
+    replace_once(native_audio,
+        "#[derive(Default)]\npub struct MicQueue {\n    pub samples: Mutex<VecDeque<f32>>,\n    pub ready: Condvar,\n}\n",
+        "pub struct MicQueue {\n    pub samples: Mutex<VecDeque<f32>>,\n    pub ready: Condvar,\n    meter_level: AtomicU32,\n}\n\n"
+        "impl Default for MicQueue {\n    fn default() -> Self {\n"
+        "        Self { samples: Mutex::default(), ready: Condvar::new(), meter_level: AtomicU32::new((-80.0f32).to_bits()) }\n"
+        "    }\n}\n")
+    replace_once(native_audio,
+        "impl MicQueue {\n    pub fn push(&self, samples: &[f32]) {\n",
+        "impl MicQueue {\n"
+        "    pub fn set_meter_level(&self, level_db: f32) { self.meter_level.store(level_db.to_bits(), Ordering::Relaxed); }\n"
+        "    pub fn meter_level(&self) -> f32 { f32::from_bits(self.meter_level.load(Ordering::Relaxed)) }\n\n"
+        "    pub fn push(&self, samples: &[f32]) {\n")
+    replace_once(native_audio,
+        "    pub fn clear(&self) {\n        self.samples.lock().unwrap().clear();\n    }\n",
+        "    pub fn clear(&self) {\n        self.samples.lock().unwrap().clear();\n        self.set_meter_level(-80.0);\n    }\n")
+
+    mic_worker = voice / "engine/net/worker.rs"
+    replace_once(mic_worker,
+        "                shared\n                    .mic_level\n                    .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);\n",
+        "                shared.mic_level.store(mic.meter_level().to_bits(), Ordering::Relaxed);\n")
+    replace_once(mic_worker,
+        "        shared.mic_level.store(db.to_bits(), Ordering::Relaxed);\n",
+        "        shared.mic_level.store(mic.meter_level().to_bits(), Ordering::Relaxed);\n")
+
     # Persist and expose RNNoise as an optional setting in the voice menu.
     settings_file = voice / "engine/settings.rs"
     replace_once(settings_file, "    pub hud: bool,\n", "    pub hud: bool,\n    pub noise_suppression: bool,\n")
@@ -126,7 +156,7 @@ def main() -> None:
     replace_once(
         voice_file,
         "use std::sync::atomic::{AtomicBool, Ordering};\n",
-        "use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};\n",
+        "use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};\n",
     )
     replace_once(
         voice_file,
@@ -135,7 +165,9 @@ def main() -> None:
         "static NOISE_SUPPRESSION: AtomicBool = AtomicBool::new(true);\n"
         "static NOISE_SUPPRESSION_ACTIVE: AtomicBool = AtomicBool::new(false);\n"
         "static NOISE_SUPPRESSION_VOICE_MODE: AtomicBool = AtomicBool::new(false);\n"
-        "static NOISE_SUPPRESSION_GENERATION: AtomicU64 = AtomicU64::new(0);\n\n"
+        "static NOISE_SUPPRESSION_GENERATION: AtomicU64 = AtomicU64::new(0);\n"
+        "static NOISE_SUPPRESSION_THRESHOLD_DB: AtomicU32 = AtomicU32::new((-50.0f32).to_bits());\n"
+        "static NOISE_SUPPRESSION_MIC_GAIN: AtomicU32 = AtomicU32::new(1.0f32.to_bits());\n\n"
         "pub fn noise_suppression_enabled() -> bool {\n"
         "    NOISE_SUPPRESSION.load(Ordering::Relaxed)\n"
         "}\n\n"
@@ -148,7 +180,15 @@ def main() -> None:
         "pub fn noise_suppression_generation() -> u64 {\n"
         "    NOISE_SUPPRESSION_GENERATION.load(Ordering::Acquire)\n"
         "}\n\n"
+        "pub fn noise_suppression_threshold_db() -> f32 {\n"
+        "    f32::from_bits(NOISE_SUPPRESSION_THRESHOLD_DB.load(Ordering::Relaxed))\n"
+        "}\n\n"
+        "pub fn noise_suppression_mic_gain() -> f32 {\n"
+        "    f32::from_bits(NOISE_SUPPRESSION_MIC_GAIN.load(Ordering::Relaxed))\n"
+        "}\n\n"
         "fn update_noise_suppression_activity(controls: &Controls) {\n"
+        "    NOISE_SUPPRESSION_THRESHOLD_DB.store(controls.threshold_db.to_bits(), Ordering::Relaxed);\n"
+        "    NOISE_SUPPRESSION_MIC_GAIN.store(controls.mic_gain.to_bits(), Ordering::Relaxed);\n"
         "    let voice_mode = matches!(controls.mode, Mode::Voice);\n"
         "    let mode_changed = NOISE_SUPPRESSION_VOICE_MODE.swap(voice_mode, Ordering::AcqRel) != voice_mode;\n"
         "    let active = NOISE_SUPPRESSION.load(Ordering::Relaxed)\n"
@@ -197,7 +237,7 @@ def main() -> None:
     replace_once(
         engine_file,
         "    Tick, key, load, mic_queue, mixer, payload, reload, set_language, settings_buttons,\n",
-        "    Tick, key, load, mic_queue, mixer, noise_suppression_active, noise_suppression_enabled, noise_suppression_generation, noise_suppression_voice_mode, payload, reload, set_language, settings_buttons,\n",
+        "    Tick, key, load, mic_queue, mixer, noise_suppression_active, noise_suppression_enabled, noise_suppression_generation, noise_suppression_mic_gain, noise_suppression_threshold_db, noise_suppression_voice_mode, payload, reload, set_language, settings_buttons,\n",
     )
 
     ui_mod = voice / "engine/ui/mod.rs"
@@ -389,7 +429,7 @@ def main() -> None:
     worker_source = r"""
 const RNNOISE_QUEUE_CAPACITY: usize = 4_800;
 const RNNOISE_VOICE_VAD_THRESHOLD: f32 = 0.50;
-const RNNOISE_VOICE_HANGOVER_FRAMES: u8 = 8;
+const RNNOISE_VOICE_HANGOVER_FRAMES: u8 = 25;
 const RNNOISE_VOICE_ENERGY_FLOOR: f32 = 0.0005;
 const RNNOISE_SILENCE_FRAME: [f32; DenoiseState::FRAME_SIZE] =
     [0.0; DenoiseState::FRAME_SIZE];
@@ -489,7 +529,17 @@ impl RnNoiseProcessor {
             let normalized = *sample / 32767.0;
             normalized * normalized
         }).sum::<f32>() / DenoiseState::FRAME_SIZE as f32).sqrt();
-        let below_energy_floor = voice_mode && rms < RNNOISE_VOICE_ENERGY_FLOOR;
+        let mic_gain = crate::voice_chat::engine::noise_suppression_mic_gain().max(0.0);
+        let threshold_db = crate::voice_chat::engine::noise_suppression_threshold_db();
+        let effective_peak = self.input.iter()
+            .map(|sample| (*sample / 32767.0 * mic_gain).abs())
+            .fold(0.0f32, f32::max);
+        let effective_peak_db = if effective_peak > 0.0 { 20.0 * effective_peak.log10() } else { -127.0 };
+        // Skip expensive inference only when safely below the configured threshold.
+        // The 12 dB margin protects quiet speech onset; PTT never uses this gate.
+        let below_dynamic_threshold = voice_mode && effective_peak_db < threshold_db - 12.0;
+        let below_energy_floor = voice_mode
+            && (rms < RNNOISE_VOICE_ENERGY_FLOOR || below_dynamic_threshold);
 
         let speech_active = if below_energy_floor {
             self.output.fill(0.0);
@@ -673,6 +723,13 @@ fn start_rnnoise_worker(
                     resampler.push(sum / frame.len() as f32, &mut mono);
                 }
 
+                let mic_gain = crate::voice_chat::engine::noise_suppression_mic_gain().max(0.0);
+                let raw_peak = mono.iter()
+                    .map(|sample| (*sample * mic_gain).clamp(-1.0, 1.0).abs())
+                    .fold(0.0f32, f32::max);
+                let raw_db = if raw_peak > 0.0 { 20.0 * raw_peak.log10() } else { -127.0 };
+                mic.set_meter_level(raw_db);
+
                 if let Some(producer) = producer.as_mut() {
                     // In PTT mode the worker sleeps between presses. In voice mode
                     // the atomic remains true so silence can still be analysed.
@@ -716,6 +773,11 @@ fn start_rnnoise_worker(
         "processor.push_sample(sample, &mic, voice_mode)",
         "RNNOISE_VOICE_VAD_THRESHOLD",
         "RNNOISE_VOICE_ENERGY_FLOOR",
+        "RNNOISE_VOICE_HANGOVER_FRAMES: u8 = 25",
+        "noise_suppression_threshold_db()",
+        "noise_suppression_mic_gain()",
+        "below_dynamic_threshold",
+        "mic.set_meter_level(raw_db)",
         "park_timeout(Duration::from_millis(100))",
         ") -> (Option<InputStream>, Option<Stream>, Devices) {",
     )

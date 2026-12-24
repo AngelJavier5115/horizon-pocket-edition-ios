@@ -121,6 +121,42 @@ jobs:
               echo "Low-energy CPU gate is missing"
               exit 1
             }
+            grep -q 'RNNOISE_VOICE_HANGOVER_FRAMES: u8 = 25' "$generated_audio" || {
+              echo "Voice Activation hangover is not set to 250 ms"
+              exit 1
+            }
+            grep -q 'noise_suppression_threshold_db()' "$generated_audio" || {
+              echo "Dynamic CPU filter is not connected to the live microphone threshold"
+              exit 1
+            }
+            grep -q 'noise_suppression_mic_gain()' "$generated_audio" || {
+              echo "Dynamic CPU filter is not connected to the live microphone gain"
+              exit 1
+            }
+            grep -q 'below_dynamic_threshold' "$generated_audio" || {
+              echo "Dynamic threshold CPU gate is missing"
+              exit 1
+            }
+            grep -q 'mic.set_meter_level(raw_db)' "$generated_audio" || {
+              echo "Independent raw microphone meter is missing"
+              exit 1
+            }
+            grep -q 'meter_level: AtomicU32' crates/horizon-client/src/voice_chat/engine/audio/native.rs || {
+              echo "Independent microphone meter atomic is missing"
+              exit 1
+            }
+            grep -q 'mic.meter_level()' crates/horizon-client/src/voice_chat/engine/net/worker.rs || {
+              echo "Voice menu meter is not connected to the independent microphone level"
+              exit 1
+            }
+            grep -q 'Push-to-Talk remains unaffected by speech classification' "$generated_audio" || {
+              echo "Push-to-Talk path is not explicitly kept outside VAD gating"
+              exit 1
+            }
+            grep -q 'RNNOISE_VOICE_VAD_THRESHOLD: f32 = 0.50' "$generated_audio" || {
+              echo "RNNoise VAD threshold changed unexpectedly"
+              exit 1
+            }
             grep -q 'park_timeout(Duration::from_millis(100))' "$generated_audio" || {
               echo "RNNoise worker timeout fallback is missing"
               exit 1
