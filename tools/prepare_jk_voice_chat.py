@@ -360,11 +360,11 @@ fn input<T: SizedSample + Send + 'static>(""",
     )
     audio_text = audio_text.replace(
         "    let mut mono = Vec::new();",
-        "    let mut mono = Vec::new();\n    let mut denoiser = RnNoiseProcessor::new();",
+        "    let mut mono = Vec::new();\n    let mut denoiser = voice_chat::engine::noise_suppression_enabled().then(RnNoiseProcessor::new);",
     )
     audio_text = audio_text.replace(
         "                mic.push(&mono);",
-        "                denoiser.push(&mono, &mic);",
+        "                if let Some(denoiser) = denoiser.as_mut() {\n                    denoiser.push(&mono, &mic);\n                } else {\n                    mic.push(&mono);\n                }",
     )
     if "struct RnNoiseProcessor" not in audio_text or "denoiser.push(&mono, &mic)" not in audio_text:
         raise SystemExit("failed to integrate the RNNoise streaming processor")
