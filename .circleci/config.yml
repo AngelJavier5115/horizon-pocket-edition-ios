@@ -10,6 +10,8 @@ jobs:
       IOS_TARGET: aarch64-apple-ios
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
       HORIZON_TELEMETRY_URL: "off"
+      HORIZON_IOS_REPO: "AngelJavier5115/horizon-pocket-edition-ios"
+      HORIZON_IOS_BRANCH: "jk-voice-chat-ipa"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_INCREMENTAL: "0"
@@ -243,15 +245,15 @@ jobs:
             version = info.get("CFBundleShortVersionString")
             bundle_id = info.get("CFBundleIdentifier")
             capabilities = info.get("UIRequiredDeviceCapabilities", [])
-            if version != "1.1.6":
-                raise SystemExit(f"Expected Horizon PE 1.1.6, got {version!r}")
+            if version != "1.1.7":
+                raise SystemExit(f"Expected Horizon PE 1.1.7, got {version!r}")
             if bundle_id != "dev.horizon.pocketedition":
                 raise SystemExit(f"Unexpected app bundle identifier: {bundle_id!r}")
             if not isinstance(description, str) or not description.strip():
                 raise SystemExit("Built Info.plist is missing NSMicrophoneUsageDescription")
             if "microphone" not in capabilities:
                 raise SystemExit("Built Info.plist is missing microphone in UIRequiredDeviceCapabilities")
-            print("Validated Horizon PE 1.1.6 identity, microphone purpose string and hardware capability.")
+            print("Validated Horizon PE 1.1.7 identity, microphone purpose string and hardware capability.")
             PY
             test -f "$app/horizon-native-mods/voice_chat/horizon-mod.toml" || {
               echo "JK Voice Chat 1.0.3 runtime package was not bundled"
@@ -268,11 +270,11 @@ jobs:
             rm -rf game
             mkdir -p game/Payload
             cp -a "$app" game/Payload/
-            (cd game && zip -qry ../HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.ipa Payload)
+            (cd game && zip -qry ../HorizonPE-1.1.7-JK-Voice-Chat-1.0.3.ipa Payload)
 
             python3 - \<<'PY'
             import zipfile
-            path = 'HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.ipa'
+            path = 'HorizonPE-1.1.7-JK-Voice-Chat-1.0.3.ipa'
             with zipfile.ZipFile(path) as ipa:
                 names = ipa.namelist()
             def is_game_file(name):
@@ -297,8 +299,8 @@ jobs:
             python3 - \<<'PY'
             from pathlib import Path
             import zipfile
-            ipa = Path('HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.ipa')
-            archive = Path('HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.zip')
+            ipa = Path('HorizonPE-1.1.7-JK-Voice-Chat-1.0.3.ipa')
+            archive = Path('HorizonPE-1.1.7-JK-Voice-Chat-1.0.3.zip')
             with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_STORED) as outer:
                 outer.write(ipa, arcname=ipa.name)
             with zipfile.ZipFile(archive) as outer:
@@ -319,8 +321,8 @@ jobs:
             - ~/.cargo/git
             - ~/.cache/starling-native
       - store_artifacts:
-          path: HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.zip
-          destination: HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.zip
+          path: HorizonPE-1.1.7-JK-Voice-Chat-1.0.3.zip
+          destination: HorizonPE-1.1.7-JK-Voice-Chat-1.0.3.zip
       - store_artifacts:
           path: xcode-build.log
           destination: xcode-build.log
