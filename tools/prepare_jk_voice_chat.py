@@ -148,12 +148,12 @@ def main() -> None:
     replace_once(
         ui_settings,
         "            (53.0, 76.0, 71.0, 5.0)\n",
-        "            (68.0, 76.0, 68.0, 5.0)\n",
+        "            (68.0, 76.0, 68.0, 0.0)\n",
     )
     replace_once(
         ui_settings,
         "            (55.0, 76.0, 97.0, 3.0)\n",
-        "            (70.0, 76.0, 82.0, 3.0)\n",
+        "            (70.0, 76.0, 90.0, 0.0)\n",
     )
     replace_once(
         ui_settings,
@@ -173,12 +173,13 @@ def main() -> None:
     replace_once(
         menu_file,
         "        let before = (self.settings.muted, self.settings.disabled);\n",
-        "        let before = (self.settings.muted, self.settings.disabled, self.settings.noise_suppression);\n",
+        "        let before = (self.settings.muted, self.settings.disabled);\n"
+        "        let noise_before = self.settings.noise_suppression;\n",
     )
     replace_once(
         menu_file,
         "        if before.1 != self.settings.disabled {\n            self.restart_audio();\n        }\n",
-        "        if before.1 != self.settings.disabled || before.2 != self.settings.noise_suppression {\n"
+        "        if before.1 != self.settings.disabled || noise_before != self.settings.noise_suppression {\n"
         "            self.restart_audio();\n        }\n",
     )
     replace_once(
