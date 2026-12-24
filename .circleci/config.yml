@@ -161,11 +161,11 @@ jobs:
             rm -rf game
             mkdir -p game/Payload
             cp -a "$app" game/Payload/
-            (cd game && zip -qry ../HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa Payload)
+            (cd game && zip -qry ../HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.ipa Payload)
 
             python3 - \<<'PY'
             import zipfile
-            path = 'HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa'
+            path = 'HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.ipa'
             with zipfile.ZipFile(path) as ipa:
                 names = ipa.namelist()
             def is_game_file(name):
@@ -190,8 +190,8 @@ jobs:
             python3 - \<<'PY'
             from pathlib import Path
             import zipfile
-            ipa = Path('HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa')
-            archive = Path('HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.zip')
+            ipa = Path('HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.ipa')
+            archive = Path('HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.zip')
             with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_STORED) as outer:
                 outer.write(ipa, arcname=ipa.name)
             with zipfile.ZipFile(archive) as outer:
@@ -212,11 +212,8 @@ jobs:
             - ~/.cargo/git
             - ~/.cache/starling-native
       - store_artifacts:
-          path: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa
-          destination: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa
-      - store_artifacts:
-          path: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.zip
-          destination: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.zip
+          path: HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.zip
+          destination: HorizonPE-1.1.6-JK-Voice-Chat-1.0.3.zip
       - store_artifacts:
           path: xcode-build.log
           destination: xcode-build.log
