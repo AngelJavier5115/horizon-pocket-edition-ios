@@ -554,18 +554,6 @@ mod uikit {
         unsafe { msg_send![&*app, canOpenURL: &*url] }
     }
 
-    pub fn bundle_folder() -> Option<String> {
-        // SAFETY: NSBundle is thread-safe; its path is an NSString.
-        let path: Option<Retained<NSString>> = unsafe {
-            let bundle: Option<Retained<AnyObject>> = msg_send![class!(NSBundle), mainBundle];
-            let bundle = bundle?;
-            msg_send![&*bundle, bundlePath]
-        };
-        let path = path?.to_string();
-        let name = std::path::Path::new(&path).file_name()?;
-        name.to_str().map(str::to_owned)
-    }
-
     pub fn live_container_scheme() -> Option<String> {
         // SAFETY: LiveContainer adds this method to NSUserDefaults, which gives an NSString; it is
         // asked only where the class says it answers it.
@@ -1125,15 +1113,6 @@ pub fn can_open(url: &str) -> bool {
         let _ = url;
         false
     }
-}
-
-/// The name of the folder the app runs from (`HorizonPE.app`; inside LiveContainer the one it
-/// lists the app by).
-pub fn bundle_folder() -> Option<String> {
-    #[cfg(target_os = "ios")]
-    return uikit::bundle_folder();
-    #[cfg(not(target_os = "ios"))]
-    None
 }
 
 /// The URL scheme of the LiveContainer the app runs in, where one says so.

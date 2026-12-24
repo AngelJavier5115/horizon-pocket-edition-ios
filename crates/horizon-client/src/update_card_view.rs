@@ -1,21 +1,24 @@
 //! Horizon PE, iOS: how the update card (`update_card.rs`) is laid out and drawn: a card in the
-//! middle of the title screen, in the Catalog's scale and sizes (`catalog_view.rs`), its buttons
-//! as tall as a finger's target. Nothing here is the phone's, so a desktop's tests lay out and
+//! middle of the title screen, in the Catalog's scale (`catalog_view.rs`) with larger letters, its
+//! buttons as tall as a finger's target. Nothing here is the phone's, so a desktop's tests lay out and
 //! draw every page on every screen.
-use crate::catalog_view::{BODY_LINE, BODY_TEXT, HEADING_TEXT, MARGIN};
+use crate::catalog_view::MARGIN;
 use crate::ui_theme::{Face, Ui, color};
 use crate::update_card::{Button, Choice, Page, Press};
 
 const CARD_W: f32 = 820.0;
 const PAD: f32 = 28.0;
-const TITLE_LINE: f32 = 40.0;
+const HEADING_TEXT: f32 = 34.0;
+const TITLE_LINE: f32 = 50.0;
+const BODY_TEXT: f32 = 25.0;
+const BODY_LINE: f32 = 37.0;
 const PARAGRAPH: f32 = 10.0;
 /// A step's number, and its words beside it.
-const STEP_IN: f32 = 34.0;
+const STEP_IN: f32 = 40.0;
 const BAR_H: f32 = 12.0;
-const CHOICE_H: f32 = 72.0;
-const MAIN_H: f32 = 72.0;
-const BUTTON_H: f32 = 66.0;
+const CHOICE_H: f32 = 78.0;
+const MAIN_H: f32 = 80.0;
+const BUTTON_H: f32 = 70.0;
 const GAP: f32 = 12.0;
 const NOTE_TEXT: f32 = 17.0;
 
@@ -208,13 +211,13 @@ pub fn draw(ui: &mut Ui<'_>, laid: &Laid, held: Option<Press>) {
         ui.rounded(x, y, w, h, 14.0, fill);
         ui.border(x, y, w, h, 14.0, color::border());
         let noted = !choice.note.is_empty();
-        let name_y = y + if noted { 9.0 } else { (h - 31.0) / 2.0 };
+        let name_y = y + if noted { 8.0 } else { (h - BODY_LINE) / 2.0 };
         let middle = x + w / 2.0;
         let (face, size) = (Face::Semibold, BODY_TEXT);
         ui.text_centered(face, size, middle, name_y, color::text(), choice.label);
         if noted {
             let (face, size) = (Face::Regular, NOTE_TEXT);
-            ui.text_centered(face, size, middle, y + 39.0, color::muted(), choice.note);
+            ui.text_centered(face, size, middle, y + 45.0, color::muted(), choice.note);
         }
     }
     for ([x, y, w, h], button) in &laid.buttons {
@@ -228,7 +231,14 @@ pub fn draw(ui: &mut Ui<'_>, laid: &Laid, held: Option<Press>) {
         ui.rounded(x, y, w, h, 14.0, fill);
         let (face, size) = (Face::Semibold, BODY_TEXT);
         let middle = x + w / 2.0;
-        ui.text_centered(face, size, middle, y + (h - 31.0) / 2.0, ink, &button.label);
+        ui.text_centered(
+            face,
+            size,
+            middle,
+            y + (h - BODY_LINE) / 2.0,
+            ink,
+            &button.label,
+        );
     }
 }
 

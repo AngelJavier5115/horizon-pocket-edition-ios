@@ -109,8 +109,6 @@ pub enum Place {
     LiveContainer {
         /// The scheme of the LiveContainer it runs in (a second one has another).
         scheme: String,
-        /// The name LiveContainer lists the game's folder by, which it asks to replace.
-        folder: Option<String>,
         /// In a window beside LiveContainer's own screen, which goes on running.
         beside: bool,
     },
@@ -125,8 +123,6 @@ pub struct Signs {
     pub windowed: bool,
     /// The scheme LiveContainer gives for itself, where it answers.
     pub scheme: Option<String>,
-    /// The folder the app runs from.
-    pub folder: Option<String>,
 }
 
 impl Place {
@@ -135,24 +131,17 @@ impl Place {
             contained,
             windowed,
             scheme,
-            folder,
         } = signs;
         if !contained && !windowed && scheme.is_none() {
             return Self::App;
         }
         let beside = windowed || scheme.as_deref() == Some("liveprocess");
         let own = Store::LiveContainer.scheme();
-        let word = |text: &str, also: &[u8]| {
-            text.len() <= 100
-                && text
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || also.contains(&b))
-        };
+        let word = |s: &str| s.len() <= 100 && s.bytes().all(|b| b.is_ascii_alphanumeric());
         Self::LiveContainer {
             scheme: scheme
-                .filter(|s| s.starts_with(own) && word(s, b""))
+                .filter(|s| s.starts_with(own) && word(s))
                 .unwrap_or_else(|| own.to_owned()),
-            folder: folder.filter(|f| f.ends_with(".app") && f.len() > 4 && word(f, b"._-")),
             beside,
         }
     }
@@ -308,23 +297,17 @@ mod tests {
     #[test]
     fn the_game_knows_when_it_runs_inside_livecontainer() {
         assert_eq!(Place::of(Signs::default()), Place::App);
-        // The folder every app has says nothing.
-        let own = Signs {
-            folder: Some("HorizonPE.app".into()),
-            ..Signs::default()
-        };
-        assert_eq!(Place::of(own), Place::App);
         let inside = Place::of(Signs {
             contained: true,
             scheme: Some("livecontainer".into()),
-            folder: Some("dev.horizon.pocketedition.app".into()),
+
             ..Signs::default()
         });
         assert_eq!(
             inside,
             Place::LiveContainer {
                 scheme: "livecontainer".into(),
-                folder: Some("dev.horizon.pocketedition.app".into()),
+
                 beside: false,
             }
         );
@@ -367,18 +350,18 @@ mod tests {
             assert_eq!(beside.container_link("https://x.test/a b", false), None);
         }
         assert_eq!(Place::App.container_link(IPA, false), None);
-        // What it says is shown and opened, so only plain words of it are.
+        // What it says is opened, so only a plain word of it is.
         let odd = Place::of(Signs {
             contained: true,
             scheme: Some("livecontainer://x?y".into()),
-            folder: Some("a b/../c.app".into()),
+
             ..Signs::default()
         });
         assert_eq!(
             odd,
             Place::LiveContainer {
                 scheme: "livecontainer".into(),
-                folder: None,
+
                 beside: false,
             }
         );

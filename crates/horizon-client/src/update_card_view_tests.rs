@@ -89,20 +89,21 @@ fn middle([x, y, w, h]: [f32; 4]) -> [f32; 2] {
 }
 
 /// Draws the card as the game does. With `HORIZON_CATALOG_SHOTS` naming a folder, the pictures
-/// are kept there to look at: each page on the smallest iPhone, and the fullest on every screen.
+/// are kept there to look at: each page on the smallest iPhone, and the fullest on others too.
 #[test]
 fn the_card_is_drawn_whole() {
     let shots = std::env::var_os("HORIZON_CATALOG_SHOTS").map(std::path::PathBuf::from);
-    // One page of each title: the most said wins.
+    // One page of each title and first button: the most said wins.
     let mut titled: BTreeMap<String, Page> = BTreeMap::new();
     let said = |page: &Page| {
         let words = page.body.iter().chain(&page.steps).map(String::len);
         words.sum::<usize>() + 100 * page.buttons.iter().flatten().count()
     };
     for page in pages() {
-        let kept = titled.get(&page.title);
-        if kept.is_none_or(|kept| said(kept) < said(&page)) {
-            titled.insert(page.title.clone(), page);
+        let first = page.buttons.first().map(|row| row[0].label.as_str());
+        let key = format!("{} / {}", page.title, first.unwrap_or_default());
+        if titled.get(&key).is_none_or(|kept| said(kept) < said(&page)) {
+            titled.insert(key, page);
         }
     }
     let mut drawn = Vec::new();

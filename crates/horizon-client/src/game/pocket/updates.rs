@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use winit::event::{Touch, TouchPhase};
 
-/// How long Tomorrow keeps the card from coming by itself.
+/// How long Not now keeps the card from coming by itself.
 const LATER: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long a page shows before its buttons answer: not to a tap meant for what was there.
 const HOLD: Duration = Duration::from_millis(300);
@@ -94,7 +94,7 @@ fn folder() -> PathBuf {
     horizon_client::logging::private_home().join("updates")
 }
 
-/// Written by Tomorrow: the time (Unix seconds) before which the card doesn't come by itself.
+/// Written by Not now: the time (Unix seconds) before which the card doesn't come by itself.
 fn later() -> PathBuf {
     horizon_client::logging::private_home().join("update-later")
 }
@@ -125,7 +125,6 @@ fn place() -> Place {
         contained: set("LC_HOME_PATH"),
         windowed: set("LP_HOME_PATH"),
         scheme: horizon_gamecontroller::live_container_scheme(),
-        folder: horizon_gamecontroller::bundle_folder(),
     })
 }
 
@@ -181,8 +180,8 @@ fn newest(current: &str) -> Result<Option<Release>, String> {
     ))
 }
 
-const NO_CONNECTION: &str = "The download stopped. Check the internet connection, then try again.";
-const NO_ROOM: &str = "The phone could not save the update. Make some room on it, then try again.";
+const NO_CONNECTION: &str = "Check your internet, then try again.";
+const NO_ROOM: &str = "Your phone may be full. Free some space, then try again.";
 
 /// The release's .ipa into [`folder`], checked; its name there, or what to tell the player.
 fn download(release: &Release, turn: u64, cancel: &AtomicBool) -> Result<String, String> {
@@ -197,7 +196,7 @@ fn download(release: &Release, turn: u64, cancel: &AtomicBool) -> Result<String,
             "Horizon PE: a release's file is named oddly: {}",
             release.name
         );
-        return Err("The release has no file this app can download.".into());
+        return Err("Get this update from the GitHub page instead.".into());
     }
     let lost = |e: &dyn std::fmt::Display| {
         log::warn!("Horizon PE: the update did not download: {e}");
@@ -252,7 +251,7 @@ fn download(release: &Release, turn: u64, cancel: &AtomicBool) -> Result<String,
     if done == 0 || short || release.sha256.as_ref().is_some_and(|want| *want != got) {
         log::warn!("Horizon PE: the update came out damaged: {done} bytes, SHA-256 {got}");
         let _ = std::fs::remove_file(&part);
-        return Err("The download came out damaged. Try again.".into());
+        return Err("The file came out damaged. Try again.".into());
     }
     std::fs::rename(&part, dir.join(&release.name)).map_err(full)?;
     Ok(release.name.clone())
@@ -563,7 +562,7 @@ impl Game<'_> {
         };
         let hover = ui::hovered(self.cursor, x, y, w, 20.0);
         let label = match self.newer_release_version() {
-            Some(version) => Text::literal(format!("Get {version}")),
+            Some(version) => Text::literal(format!("Update {version}")),
             None => Text::literal("Updates"),
         };
         ui::button(batch, &self.gui.atlas, x, y, w, 20.0, &label, true, hover);

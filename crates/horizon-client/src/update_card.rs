@@ -8,6 +8,9 @@
 //! open again and the release's own .ipa (the share sheet, Save to Files) always a tap away.
 //! That app can also carry the update list, and shows new versions by itself.
 //!
+//! Every page is to be understood at a glance (the owner's word, 2026-12-24): a title that says
+//! it all, a line or two or up to three short steps, one button that stands out, plain words.
+//!
 //! Inside LiveContainer the game can't be replaced while it runs: the card says how, with the
 //! link copied. An app with mods built in is updated by a build of them (Options > Mods), and
 //! one from a player's own fork there: both are only told.
@@ -39,18 +42,15 @@ pub enum Press {
     Update,
     /// Choose the app.
     Other,
-    /// The update list.
+    /// Add the game to an app as a source.
     List,
-    Tomorrow,
-    /// Not at this start again.
-    No,
+    /// Not today.
+    NotNow,
     Close,
     Pick(Store),
     /// The release's .ipa itself.
     Ipa,
     CopyLink,
-    /// LiveContainer all the same, for a game that runs outside it.
-    GoOn,
     Back,
     /// The same link once more.
     Again,
@@ -162,8 +162,6 @@ pub struct Card {
     look: Look,
     release: Option<Update>,
     at: At,
-    /// The card came by itself, not by the title's button.
-    asked: bool,
     /// The .ipa's name, downloaded since the app started.
     file: Option<String>,
     done: u64,
@@ -171,6 +169,9 @@ pub struct Card {
 }
 
 const STAYS: &str = "Your worlds and settings stay.";
+/// What LiveContainer asks before it installs: the game that is there, by its folder's name in
+/// red, or a new copy.
+const REPLACE: &str = "When it asks, tap the name in red, not Install as new.";
 
 impl Card {
     /// The card of an app that starts, shut, while a newer release is looked for.
@@ -186,7 +187,6 @@ impl Card {
             look: Look::Going,
             release: None,
             at: At::Shut,
-            asked: false,
             file: None,
             done: 0,
             total: 0,
@@ -219,7 +219,6 @@ impl Card {
             return None;
         }
         self.at = At::Home;
-        self.asked = false;
         // Found none so far: one may have come out since.
         (self.release.is_none() && self.look != Look::Going).then(|| {
             self.look = Look::Going;
@@ -237,7 +236,6 @@ impl Card {
                     self.release = release;
                     if ask && !self.is_open() {
                         self.at = At::Home;
-                        self.asked = true;
                     }
                 }
             }
@@ -245,8 +243,7 @@ impl Card {
         }
     }
 
-    /// Whether iOS opened the last [`Do::Open`]'s link. An app that did is the one remembered,
-    /// unless it was handed a second copy.
+    /// Whether iOS opened the last [`Do::Open`]'s link. An app that did is the one remembered.
     pub fn opened(&mut self, ok: bool) -> Option<Do> {
         let At::Sent(what, store) = self.at else {
             return None;
@@ -255,7 +252,7 @@ impl Card {
             self.at = At::Missing(what, store);
             return None;
         }
-        (store != Store::LiveContainer && self.store != Some(store)).then(|| {
+        (self.store != Some(store)).then(|| {
             self.store = Some(store);
             Do::Keep(store)
         })
@@ -338,32 +335,27 @@ impl Card {
             },
             Press::Other => {
                 let what = match self.at {
-                    At::Sent(what, _) | At::Missing(what, _) | At::Second(what) => what,
+                    At::Missing(what, _) | At::Second(what) => what,
                     _ => What::Release,
                 };
                 self.at = At::Choose(what);
             }
             Press::List if inside => return self.steps(What::List),
             Press::List => self.at = At::Choose(What::List),
-            Press::Tomorrow => {
+            Press::NotNow => {
                 self.at = At::Shut;
                 return Some(Do::Snooze);
             }
-            Press::No | Press::Close => self.at = At::Shut,
+            Press::Close => self.at = At::Shut,
             Press::Pick(store) => {
                 let At::Choose(what) = self.at else {
                     return None;
                 };
-                if store == Store::LiveContainer && !inside {
-                    self.at = At::Second(what);
-                } else {
+                if store != Store::LiveContainer {
                     return self.send(what, store);
                 }
-            }
-            Press::GoOn => {
-                if let At::Second(what) = self.at {
-                    return self.send(what, Store::LiveContainer);
-                }
+                // The game does not run in it: it would add a second copy, without the worlds.
+                self.at = At::Second(what);
             }
             Press::Ipa => {
                 self.release.as_ref()?;
@@ -412,153 +404,91 @@ impl Card {
         None
     }
 
-    /// What LiveContainer asks to replace.
-    fn replace(&self) -> String {
-        let there = match &self.place {
-            Place::LiveContainer {
-                folder: Some(folder),
-                ..
-            } => folder.as_str(),
-            _ => "the one that is already there",
-        };
-        format!("choose {there}, not Install as new")
-    }
-
     /// What shows, None while the card is shut.
     pub fn page(&self) -> Option<Page> {
         let page = match &self.at {
             At::Shut => return None,
             At::Home => self.home(),
             At::Choose(what) => self.choose(*what),
-            At::Second(what) => second(*what),
-            At::Sent(what, store) => self.sent(*what, *store),
+            At::Second(_) => Page::new("You're not using LiveContainer")
+                .say("This Horizon PE was installed with another app. Pick that one, so your worlds stay.")
+                .main(Press::Other, "Pick another app")
+                .row(&[(Press::Close, "Close")]),
+            At::Sent(what, store) => sent(*what, *store),
             At::Missing(what, store) => missing(*what, *store),
             At::Steps(what) => self.container_steps(*what),
-            At::Copied => Page::new("The source's link is copied")
-                .say("Paste it where your app adds a source or a repo. It then shows new versions of the game.")
-                .main(Press::Back, "OK"),
+            At::Copied => Page::new("Link copied")
+                .say("In your app, add a source and paste the link.")
+                .main(Press::Close, "OK"),
             At::Downloading => self.downloading(),
             At::Ready => self.ready(),
-            At::Unshared => Page::new("The share sheet did not open")
-                .say("The download is not lost. Try again.")
+            At::Unshared => Page::new("That didn't open")
+                .say("The update is downloaded. Try again.")
                 .main(Press::Share, "Try again")
-                .row(&[(Press::Back, "Back"), (Press::Close, "Later")]),
-            At::Failed(why) => Page::new("The update did not download")
+                .row(&[(Press::Close, "Close")]),
+            At::Failed(why) => Page::new("Download failed")
                 .say(why)
                 .main(Press::Ipa, "Try again")
-                .row(&[(Press::Back, "Back"), (Press::Close, "Later")]),
+                .row(&[(Press::Close, "Close")]),
         };
         Some(page)
     }
 
     fn home(&self) -> Page {
-        let name = &self.name;
-        let away: &[(Press, &str)] = if self.asked {
-            &[(Press::Tomorrow, "Tomorrow"), (Press::No, "No")]
-        } else {
-            &[(Press::Close, "Close")]
-        };
         let Some(release) = &self.release else {
             return self.home_newest();
         };
-        let page = Page::new(&format!("{name} {} is out", release.version));
-        match self.kind {
-            Kind::Mods => {
-                return page
-                    .say("This app has mods built in, so it updates with a new build of them: open Mods and tap Build. The normal release would take them out.")
-                    .say(STAYS)
-                    .main(Press::Mods, "Open Mods")
-                    .row(away);
-            }
-            Kind::Fork => {
-                return page
-                    .say("This app was built in your own fork, so it updates there: on your fork's GitHub page tap Sync fork, then Update branch, and build the app again (Actions > ios > Run workflow, or your mods from Options > Mods).")
-                    .say(STAYS)
-                    .row(away);
-            }
-            Kind::Release => {}
+        let page = Page::new(&format!("Update {} is out", release.version));
+        match (self.kind, self.store) {
+            (Kind::Mods, _) => page
+                .say("This app has your own mods in it. Open Mods and tap Build: you get the update and keep them.")
+                .main(Press::Mods, "Open Mods")
+                .row(&[(Press::NotNow, "Not now")]),
+            (Kind::Fork, _) => page
+                .say("You built this app in your own GitHub fork. Sync the fork there, then build the app again.")
+                .main(Press::NotNow, "OK"),
+            (Kind::Release, Some(store)) if !self.place.contained() => page
+                .say(&format!("{} installs it for you. {STAYS}", store.name()))
+                .main(Press::Update, "Update")
+                .row(&[(Press::Other, "Other options"), (Press::NotNow, "Not now")]),
+            (Kind::Release, _) => page
+                .say(STAYS)
+                .main(Press::Update, "Update")
+                .row(&[(Press::NotNow, "Not now")]),
         }
-        let size = if release.size == 0 {
-            String::new()
-        } else {
-            format!(" ({} MB)", mb(release.size))
-        };
-        let inside = self.place.contained();
-        let (words, update) = match self.store {
-            _ if inside => (
-                format!("Update now? LiveContainer puts the new version{size} over this one."),
-                "Update".to_owned(),
-            ),
-            Some(store) => (
-                format!(
-                    "Update now? {} downloads it{size} and installs it over this one.",
-                    store.name()
-                ),
-                format!("Update with {}", store.name()),
-            ),
-            None => (
-                format!(
-                    "Update now? The app you installed the game with downloads it{size} and \
-                     installs it over this one."
-                ),
-                "Update".to_owned(),
-            ),
-        };
-        let mut row = Vec::new();
-        if inside {
-            row.push((Press::Ipa, "Get the IPA"));
-        } else if self.store.is_some() {
-            row.push((Press::Other, "Another way"));
-        }
-        if !self.asked {
-            row.push((Press::List, "Add source"));
-        }
-        row.extend(away);
-        page.say(&words)
-            .say(STAYS)
-            .main(Press::Update, &update)
-            .row(&row)
     }
 
     /// The title's button, with no newer release known.
     fn home_newest(&self) -> Page {
-        let page = Page::new(&format!("{} {}", self.name, self.version));
         let close = (Press::Close, "Close");
         match self.look {
-            Look::Going => page.say("Looking for a newer version...").row(&[close]),
-            Look::Failed => page
-                .say("Could not look for a newer version. Check the internet connection.")
-                .main(Press::Look, "Look again")
+            Look::Going => Page::new("Checking for updates...")
+                .say(&format!("You have {}.", self.version))
+                .row(&[close]),
+            Look::Failed => Page::new("Couldn't check for updates")
+                .say("Check your internet, then try again.")
+                .main(Press::Look, "Try again")
                 .row(&[close]),
             Look::Done => {
-                let page = page.say(
-                    "This is the newest version. When a new one comes out, the game says so here, on the title screen.",
-                );
-                match self.kind {
-                    Kind::Release => page
-                        .say("The app you install the game with can tell you too: add Horizon PE to it as a source.")
-                        .main(Press::List, "Add as a source")
-                        .row(&[close]),
-                    Kind::Mods => page
-                        .say("This app has mods built in: it updates with a new build of them, in Options > Mods.")
-                        .row(&[close]),
-                    Kind::Fork => page
-                        .say("This app was built in your own fork: it updates there.")
-                        .row(&[close]),
+                let page = Page::new("You're up to date")
+                    .say(&format!("{} {} is the newest.", self.name, self.version));
+                if self.kind != Kind::Release {
+                    return page.main(Press::Close, "OK");
                 }
+                page.say(
+                    "Your sideloading app can show updates too. Add Horizon PE to it as a source.",
+                )
+                .main(Press::Close, "OK")
+                .row(&[(Press::List, "Add as a source")])
             }
         }
     }
 
     fn choose(&self, what: What) -> Page {
-        let mut page = match what {
-            What::Release => Page::new("Which app installs the update?").say(
-                "Pick the app you installed the game with: it puts the update over it. Another one may add a second copy, without your worlds.",
-            ),
-            What::List => Page::new("Add Horizon PE as a source").say(
-                "Pick the app you installed the game with. It then shows each new version, and installs it over the game.",
-            ),
-        };
+        let mut page = Page::new("How did you install Horizon PE?").say(match what {
+            What::Release => "Pick the same app. That keeps your worlds.",
+            What::List => "Pick the same app. It will show new versions by itself.",
+        });
         // Those on the phone first. Where iOS names none, none is marked: its word is all there
         // is, and a pick finds out.
         let mut stores: Vec<(Store, bool)> = Store::ALL.into_iter().zip(self.found).collect();
@@ -571,119 +501,46 @@ impl Card {
                 note: if found { "On this phone" } else { "" },
             })
             .collect();
-        page.choices.push(match what {
-            What::Release => Choice {
-                press: Press::Ipa,
-                label: "Get the IPA",
-                note: "Save it, or share it to any app",
-            },
-            What::List => Choice {
-                press: Press::CopyLink,
-                label: "Copy the link",
-                note: "For any other app",
-            },
+        let (press, label) = match what {
+            What::Release => (Press::Ipa, "Download the IPA"),
+            What::List => (Press::CopyLink, "Copy the link"),
+        };
+        page.choices.push(Choice {
+            press,
+            label,
+            note: "For any other app",
         });
         page.row(&[(Press::Back, "Back")])
     }
 
-    fn sent(&self, what: What, store: Store) -> Page {
-        let app = store.name();
-        let again = format!("Open {app} again");
-        let page = match what {
-            What::Release => {
-                let page = Page::new(&format!("{app} has the update"));
-                let page = match store {
-                    Store::SideStore => page
-                        .say("It downloads the update and installs it over the game, which closes when it does. Say yes if it asks.")
-                        .say("SideStore needs its VPN on, as when it refreshes your apps."),
-                    Store::AltStore => page
-                        .say("It downloads the update and installs it over the game, which closes when it does. Say yes if it asks.")
-                        .say("AltStore needs your computer with AltServer near, as when it refreshes your apps."),
-                    Store::FlareStore => page.say(
-                        "It downloads the update. Sign and install it there, as you did the game: it goes over it.",
-                    ),
-                    Store::LiveContainer => {
-                        page.say("It downloads the new version and puts it among its apps.")
-                    }
-                };
-                page.say("Nothing happened? Open it again, or get the IPA and install that.")
-            }
-            What::List => {
-                let page = Page::new(&format!("Finish in {app}"));
-                match store {
-                    Store::SideStore | Store::AltStore => page
-                        .step(&format!("In {app}, add the source it shows."))
-                        .step("Open Horizon PE in that source and tap its button (Get, Free or Install) once. It installs over the game, and your worlds stay.")
-                        .step(&format!(
-                            "From then on {app} shows each new version under My Apps."
-                        )),
-                    Store::FlareStore => page
-                        .step("In FlareStore, add the source (repo) it shows.")
-                        .step("Each new version shows there. Install it over the game, and your worlds stay."),
-                    Store::LiveContainer => page
-                        .step("In LiveContainer, add the source it shows.")
-                        .step("Each new version shows under Sources."),
-                }
-            }
-        };
-        let row: &[(Press, &str)] = match what {
-            What::Release => &[
-                (Press::Ipa, "Get the IPA"),
-                (Press::Other, "Another app"),
-                (Press::Close, "Done"),
-            ],
-            What::List => &[
-                (Press::CopyLink, "Copy the link"),
-                (Press::Other, "Another app"),
-                (Press::Close, "Done"),
-            ],
-        };
-        page.main(Press::Again, &again).row(row)
-    }
-
     fn container_steps(&self, what: What) -> Page {
         let beside = matches!(self.place, Place::LiveContainer { beside: true, .. });
-        let replace = self.replace();
         let page = match what {
             What::Release => Page::new("Update in LiveContainer"),
             What::List => Page::new("Add the source in LiveContainer"),
         };
         let page = match (what, beside) {
             (What::Release, false) => page
-                .say("LiveContainer can't change the game while it runs. The new version's link is copied.")
-                .step("Tap Open LiveContainer and say yes. The game closes.")
-                .step("In LiveContainer tap +, then Install from URL, and paste the link.")
-                .step(&format!("When it asks, {replace}. {STAYS}")),
+                .step("Tap Open LiveContainer. If it asks, say yes.")
+                .step("Tap +, then Install from URL. Paste the link (already copied).")
+                .step(REPLACE),
             (What::Release, true) => page
-                .step("Tap Open LiveContainer. It downloads the new version.")
-                .step(&format!("When it asks, {replace}. {STAYS}"))
-                .step("If nothing happens there, tap +, then Install from URL, and paste the link: it is copied."),
+                .step("Tap Open LiveContainer. It downloads the update.")
+                .step(REPLACE)
+                .step("Nothing there? Tap +, then Install from URL, and paste."),
             (What::List, false) => page
-                .say("The source's link is copied.")
-                .step("Tap Open LiveContainer and say yes. The game closes.")
-                .step("In LiveContainer open Sources, tap +, paste the link and tap Add Source.")
-                .step(&format!(
-                    "Each new version shows there. When you install one, {replace}."
-                )),
+                .step("Tap Open LiveContainer. If it asks, say yes.")
+                .step("Open Sources and tap +. Paste the link (already copied).")
+                .step("Tap Add Source. New versions then show up there."),
             (What::List, true) => page
-                .step("Tap Open LiveContainer, and add the source it shows. If it shows none, open Sources, tap +, and paste the link: it is copied.")
-                .step(&format!(
-                    "Each new version shows there. When you install one, {replace}."
-                )),
+                .step("Tap Open LiveContainer. Add the source it shows.")
+                .step("Nothing there? Open Sources, tap +, and paste."),
         };
         let page = page.main(Press::Container, "Open LiveContainer");
         match what {
-            What::Release => page.row(&[
-                (Press::Ipa, "Get the IPA"),
-                (Press::Back, "Back"),
-                (Press::Close, "Later"),
-            ]),
-            What::List => page.row(&[(Press::Back, "Back"), (Press::Close, "Done")]),
+            What::Release => page.row(&[(Press::Ipa, "Download the IPA"), (Press::Close, "Close")]),
+            What::List => page.row(&[(Press::Close, "Close")]),
         }
-    }
-
-    fn version_out(&self) -> &str {
-        self.release.as_ref().map_or("", |r| r.version.as_str())
     }
 
     fn downloading(&self) -> Page {
@@ -691,7 +548,7 @@ impl Card {
             (0, Some(release)) => release.size,
             (total, _) => total,
         };
-        let mut page = Page::new(&format!("Downloading {} {}", self.name, self.version_out()))
+        let mut page = Page::new("Downloading the update")
             .say(&if total == 0 {
                 format!("{} MB", mb(self.done))
             } else {
@@ -707,55 +564,66 @@ impl Card {
     }
 
     fn ready(&self) -> Page {
-        let page = Page::new(&format!("Install {} {}", self.name, self.version_out()));
+        let page = Page::new("The update is downloaded");
         let page = if self.place.contained() {
-            page.step("Pick Save to Files.")
-                .step("Close the game and open LiveContainer. Tap +, then Install IPA File, and pick the file.")
-                .step(&format!("When it asks, {}. {STAYS}", self.replace()))
+            page.step("Tap Share the IPA, then Save to Files.")
+                .step("Open LiveContainer. Tap +, then Install IPA File, and pick it.")
+                .step(REPLACE)
         } else {
-            page.say("Pick the app you installed the game with, or Save to Files and open the file from there. It goes over the game.")
-                .say(STAYS)
+            page.say("Send it to the app you installed Horizon PE with, or save it to Files.")
         };
-        page.main(Press::Share, "Open the share sheet")
-            .row(&[(Press::Back, "Back"), (Press::Close, "Done")])
+        page.main(Press::Share, "Share the IPA")
+            .row(&[(Press::Close, "Done")])
     }
 }
 
-/// LiveContainer, for a game that does not run in it.
-fn second(what: What) -> Page {
-    let page = Page::new("The game is not in LiveContainer")
-        .say("It runs as an app of its own. LiveContainer would add a second copy, without your worlds.")
-        .main(Press::Other, "Pick another app");
-    match what {
-        What::Release => page.row(&[
-            (Press::Ipa, "Get the IPA"),
-            (Press::GoOn, "Go on"),
-            (Press::Close, "Later"),
-        ]),
-        What::List => page.row(&[(Press::GoOn, "Go on"), (Press::Close, "Later")]),
-    }
+/// `store` opened with it: what is left to do there.
+fn sent(what: What, store: Store) -> Page {
+    let app = store.name();
+    let page = Page::new(&format!("Finish in {app}"));
+    let page = match (what, store) {
+        (What::Release, Store::SideStore) => {
+            page.say("If it asks, say yes. SideStore's VPN must be on.")
+        }
+        (What::Release, Store::AltStore) => {
+            page.say("If it asks, say yes. AltServer must be running on your computer.")
+        }
+        (What::Release, _) => page.say("Install it there, like the first time."),
+        (What::List, Store::SideStore | Store::AltStore) => page
+            .say(&format!(
+                "Do this once. {app} then shows updates in My Apps."
+            ))
+            .step("Add the source it shows.")
+            .step("Open Horizon PE there and install it. Your worlds stay."),
+        (What::List, _) => page.say("Add the source it shows. New versions then show up there."),
+    };
+    let (page, other) = match what {
+        What::Release => (
+            page.say("Didn't work? Download the IPA instead."),
+            (Press::Ipa, "Download the IPA"),
+        ),
+        What::List => (page, (Press::CopyLink, "Copy the link")),
+    };
+    page.main(Press::Again, &format!("Open {app} again"))
+        .row(&[other, (Press::Close, "Done")])
 }
 
 /// iOS opened nothing.
 fn missing(what: What, store: Store) -> Page {
-    let app = store.name();
-    let page = Page::new(&format!("{app} did not open"))
-        .say("It may not be on this phone, or iOS was told not to open it.");
-    let rest = [
+    let page = Page::new(&format!("{} didn't open", store.name()));
+    let page = match what {
+        What::Release => page
+            .say("Is it on this phone? You can also download the IPA and install it yourself.")
+            .main(Press::Ipa, "Download the IPA"),
+        What::List => page
+            .say("Is it on this phone? You can also copy the link and add it yourself.")
+            .main(Press::CopyLink, "Copy the link"),
+    };
+    page.row(&[
         (Press::Again, "Try again"),
         (Press::Other, "Another app"),
-        (Press::Close, "Later"),
-    ];
-    match what {
-        What::Release => page
-            .say("You can always get the IPA and install it as you did the game.")
-            .main(Press::Ipa, "Get the IPA")
-            .row(&rest),
-        What::List => page
-            .say("You can also copy the source's link and paste it in your app.")
-            .main(Press::CopyLink, "Copy the link")
-            .row(&rest),
-    }
+        (Press::Close, "Close"),
+    ])
 }
 
 fn mb(bytes: u64) -> String {

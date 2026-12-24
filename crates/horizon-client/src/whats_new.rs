@@ -222,13 +222,13 @@ const NOTES: &[Notes] = &[
         version: "1.1.7",
         controls: &[],
         new: &[
-            "Updates go straight to your sideloading app: SideStore, AltStore or FlareStore.",
-            "In LiveContainer, the update card copies the link and says where to paste it.",
-            "Updates, a button on the title screen, looks for a new version any time.",
-            "Horizon PE is a source: your sideloading app can show new versions by itself.",
+            "Updating is easier: tap Update and your sideloading app installs it.",
+            "It works with SideStore, AltStore, FlareStore and LiveContainer.",
+            "The title screen has an Updates button: look for a new version any time.",
+            "Add Horizon PE as a source, and your app shows new versions by itself.",
         ],
         fixed: &[
-            "An app with your own mods is told to update from Options > Mods.",
+            "With your own mods built in, the game says how to update and keep them.",
             "A downloaded update waits for the title screen, not over your world.",
         ],
         // 1.1.6 to 1.1.0 came out in the weeks before: their news is said again, the newest
