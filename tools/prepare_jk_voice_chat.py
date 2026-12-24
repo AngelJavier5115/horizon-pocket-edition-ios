@@ -152,6 +152,7 @@ def main() -> None:
     add_target_dependency(
         client_manifest, "ios", 'opus-rs = { path = "../opus-rs" }'
     )
+    add_target_dependency(client_manifest, "ios", 'nnnoiseless = "0.5.2"')
     replace_once(
         client / "src/lib.rs",
         "pub mod game;\n",
@@ -206,6 +207,68 @@ def main() -> None:
         raise SystemExit("microphone session is configured after the CPAL output stream starts")
     if audio_text.index("microphone_permission") > audio_text.index("pick_device(host, &choice.0, true)"):
         raise SystemExit("microphone permission gate is after CPAL input-device enumeration")
+    # Stateful RNNoise processor: 480-sample frames at 48 kHz mono.
+    audio_text = audio_text.replace(
+        "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};",
+        "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};\\nuse nnnoiseless::DenoiseState;",
+    )
+    audio_text = audio_text.replace(
+        "fn input<T: SizedSample + Send + 'static>(",
+        """struct RnNoiseProcessor {
+    state: Box<DenoiseState<'static>>,
+    input: [f32; DenoiseState::FRAME_SIZE],
+    output: [f32; DenoiseState::FRAME_SIZE],
+    filled: usize,
+    first: bool,
+}
+
+impl RnNoiseProcessor {
+    fn new() -> Self {
+        Self {
+            state: DenoiseState::new(),
+            input: [0.0; DenoiseState::FRAME_SIZE],
+            output: [0.0; DenoiseState::FRAME_SIZE],
+            filled: 0,
+            first: true,
+        }
+    }
+
+    fn push(&mut self, samples: &[f32], mic: &MicQueue) {
+        for sample in samples {
+            self.input[self.filled] = sample.clamp(-1.0, 1.0) * 32768.0;
+            self.filled += 1;
+            if self.filled == DenoiseState::FRAME_SIZE {
+                self.state.process_frame(&mut self.output, &self.input);
+                // Preserve the first frame: RNNoise documents a startup fade-in transient.
+                if self.first {
+                    for (out, input) in self.output.iter_mut().zip(self.input.iter()) {
+                        *out = *input / 32768.0;
+                    }
+                    self.first = false;
+                } else {
+                    for sample in &mut self.output {
+                        *sample /= 32768.0;
+                    }
+                }
+                mic.push(&self.output);
+                self.filled = 0;
+            }
+        }
+    }
+}
+
+fn input<T: SizedSample + Send + 'static>(""",
+    )
+    audio_text = audio_text.replace(
+        "    let mut mono = Vec::new();",
+        "    let mut mono = Vec::new();\\n    let mut denoiser = RnNoiseProcessor::new();",
+    )
+    audio_text = audio_text.replace(
+        "                mic.push(&mono);",
+        "                denoiser.push(&mono, &mic);",
+    )
+    if "struct RnNoiseProcessor" not in audio_text or "denoiser.push(&mono, &mic)" not in audio_text:
+        raise SystemExit("failed to integrate the RNNoise streaming processor")
     # CPAL 0.16's iOS CoreAudio backend exposes F32; the failure is
     # in RemoteIO configuration/permission, not a missing PCM conversion.
     audio_text = audio_text.replace(
