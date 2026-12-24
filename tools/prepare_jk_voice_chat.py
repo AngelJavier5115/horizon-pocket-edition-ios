@@ -88,6 +88,104 @@ def main() -> None:
         shutil.rmtree(voice)
     shutil.copytree(work / "src/engine", voice / "engine")
 
+    # Persist and expose RNNoise as an optional setting in the voice menu.
+    settings_file = voice / "engine/settings.rs"
+    replace_once(settings_file, "    pub hud: bool,\\n", "    pub hud: bool,\\n    pub noise_suppression: bool,\\n")
+    replace_once(settings_file, "            hud: true,\\n", "            hud: true,\\n            noise_suppression: true,\\n")
+    replace_once(
+        settings_file,
+        '    StoredField::text(\\n        "input_device",',
+        '    StoredField::value(\\n        "noise_suppression",\\n'
+        '        |settings, value| {\\n'
+        '            if let Ok(value) = value.parse() {\\n'
+        '                settings.noise_suppression = value;\\n'
+        '            }\\n'
+        '        },\\n'
+        '        |settings| settings.noise_suppression.to_string(),\\n'
+        '    ),\\n'
+        '    StoredField::text(\\n        "input_device",',
+    )
+    replace_once(
+        settings_file,
+        '            format!("{}: {}", strings().status_on_screen, on_off(self.hud)),\\n',
+        '            format!("{}: {}", strings().status_on_screen, on_off(self.hud)),\\n'
+        '            format!("RNNoise: {}", on_off(self.noise_suppression)),\\n',
+    )
+    replace_once(
+        settings_file,
+        "            7 => self.hud = !self.hud,\\n",
+        "            7 => self.hud = !self.hud,\\n            8 => self.noise_suppression = !self.noise_suppression,\\n",
+    )
+
+    voice_file = voice / "engine/voice.rs"
+    replace_once(
+        voice_file,
+        "static SOUND_CARD: AtomicBool = AtomicBool::new(true);\\n",
+        "static SOUND_CARD: AtomicBool = AtomicBool::new(true);\\n"
+        "static NOISE_SUPPRESSION: AtomicBool = AtomicBool::new(true);\\n\\n"
+        "pub fn noise_suppression_enabled() -> bool {\\n"
+        "    NOISE_SUPPRESSION.load(Ordering::Relaxed)\\n"
+        "}\\n",
+    )
+    replace_once(
+        voice_file,
+        "        let s = &self.settings;\\n",
+        "        let s = &self.settings;\\n"
+        "        NOISE_SUPPRESSION.store(s.noise_suppression, Ordering::Relaxed);\\n",
+    )
+
+    engine_file = voice / "engine/mod.rs"
+    replace_once(
+        engine_file,
+        "    Tick, key, load, mic_queue, mixer, payload, reload, set_language, settings_buttons,\\n",
+        "    Tick, key, load, mic_queue, mixer, noise_suppression_enabled, payload, reload, set_language, settings_buttons,\\n",
+    )
+
+    ui_mod = voice / "engine/ui/mod.rs"
+    replace_once(ui_mod, "    Gain(i32),\\n", "    Gain(i32),\\n    NoiseSuppression,\\n")
+
+    ui_settings = voice / "engine/ui/settings.rs"
+    replace_once(
+        ui_settings,
+        "            (53.0, 76.0, 71.0, 5.0)\\n",
+        "            (68.0, 76.0, 68.0, 5.0)\\n",
+    )
+    replace_once(
+        ui_settings,
+        "            (55.0, 76.0, 97.0, 3.0)\\n",
+        "            (70.0, 76.0, 82.0, 3.0)\\n",
+    )
+    replace_once(
+        ui_settings,
+        "        y += devices_h + gap;\\n\\n        out.settings_card([x, y, w, levels_h], strings().levels);",
+        """        out.button(
+            [ix, y + if compact { 53.0 } else { 55.0 }, iw, 12.0],
+            &format!("RNNoise: {}", if s.noise_suppression { strings().on } else { strings().off }),
+            Action::NoiseSuppression,
+            Some(s.noise_suppression),
+        );
+        y += devices_h + gap;
+
+        out.settings_card([x, y, w, levels_h], strings().levels);""",
+    )
+
+    menu_file = voice / "engine/menu.rs"
+    replace_once(
+        menu_file,
+        "        let before = (self.settings.muted, self.settings.disabled);\\n",
+        "        let before = (self.settings.muted, self.settings.disabled, self.settings.noise_suppression);\\n",
+    )
+    replace_once(
+        menu_file,
+        "        if before.1 != self.settings.disabled {\\n            self.restart_audio();\\n        }\\n",
+        "        if before.1 != self.settings.disabled || before.2 != self.settings.noise_suppression {\\n"
+        "            self.restart_audio();\\n        }\\n",
+    )
+    replace_once(
+        menu_file,
+        "            A::Gain(d) => {\\n",
+        "            A::NoiseSuppression => self.click(8),\\n            A::Gain(d) => {\\n",
+    )
     (voice / "config.rs").write_text(
         (work / "src/config.rs").read_text(encoding="utf-8").replace(
             "crate::engine", "crate::voice_chat::engine"
