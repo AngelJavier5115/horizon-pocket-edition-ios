@@ -210,7 +210,7 @@ def main() -> None:
     # Stateful RNNoise processor: 480-sample frames at 48 kHz mono.
     audio_text = audio_text.replace(
         "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};",
-        "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};\\nuse nnnoiseless::DenoiseState;",
+        "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};\nuse nnnoiseless::DenoiseState;",
     )
     audio_text = audio_text.replace(
         "fn input<T: SizedSample + Send + 'static>(",
@@ -261,7 +261,7 @@ fn input<T: SizedSample + Send + 'static>(""",
     )
     audio_text = audio_text.replace(
         "    let mut mono = Vec::new();",
-        "    let mut mono = Vec::new();\\n    let mut denoiser = RnNoiseProcessor::new();",
+        "    let mut mono = Vec::new();\n    let mut denoiser = RnNoiseProcessor::new();",
     )
     audio_text = audio_text.replace(
         "                mic.push(&mono);",
