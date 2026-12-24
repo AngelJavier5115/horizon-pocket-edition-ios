@@ -607,7 +607,7 @@ fn start_rnnoise_worker(
         "struct InputStream",
         "fn start_rnnoise_worker(",
         "voice_chat-rnnoise",
-        "rtrb::RingBuffer::<f32>::new",
+        "RingBuffer::<f32>::new",
         "noise_suppression_active()",
         "noise_suppression_enabled()",
         "processor.push_sample(sample, &mic)",

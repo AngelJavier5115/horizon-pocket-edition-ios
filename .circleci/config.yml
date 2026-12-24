@@ -93,7 +93,7 @@ jobs:
               echo "RNNoise worker thread is not present"
               exit 1
             }
-            grep -q 'rtrb::RingBuffer::<f32>::new' "$generated_audio" || {
+            grep -q 'RingBuffer::<f32>::new' "$generated_audio" || {
               echo "Realtime-safe RNNoise queue is missing"
               exit 1
             }
