@@ -226,11 +226,9 @@ const NOTES: &[Notes] = &[
             "It works with SideStore, AltStore, FlareStore and LiveContainer.",
             "The title screen has an Updates button: look for a new version any time.",
             "Add Horizon PE as a source, and your app shows new versions by itself.",
+            "Added your own mods? Tap Build in Options > Mods to update and keep them.",
         ],
-        fixed: &[
-            "With your own mods built in, the game says how to update and keep them.",
-            "A downloaded update waits for the title screen, not over your world.",
-        ],
+        fixed: &["A downloaded update no longer pops up while you play."],
         // 1.1.6 to 1.1.0 came out in the weeks before: their news is said again, the newest
         // first, for whoever skipped them. 1.1.2's part names the New mods button.
         earlier: &[
