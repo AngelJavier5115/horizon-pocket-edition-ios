@@ -139,12 +139,18 @@ jobs:
             with open(sys.argv[1], "rb") as source:
                 info = plistlib.load(source)
             description = info.get("NSMicrophoneUsageDescription")
+            version = info.get("CFBundleShortVersionString")
+            bundle_id = info.get("CFBundleIdentifier")
             capabilities = info.get("UIRequiredDeviceCapabilities", [])
+            if version != "1.1.6":
+                raise SystemExit(f"Expected Horizon PE 1.1.6, got {version!r}")
+            if bundle_id != "dev.horizon.pocketedition":
+                raise SystemExit(f"Unexpected app bundle identifier: {bundle_id!r}")
             if not isinstance(description, str) or not description.strip():
                 raise SystemExit("Built Info.plist is missing NSMicrophoneUsageDescription")
             if "microphone" not in capabilities:
                 raise SystemExit("Built Info.plist is missing microphone in UIRequiredDeviceCapabilities")
-            print("Validated microphone purpose string and hardware capability in built Info.plist.")
+            print("Validated Horizon PE 1.1.6 identity, microphone purpose string and hardware capability.")
             PY
             test -f "$app/horizon-native-mods/voice_chat/horizon-mod.toml" || {
               echo "JK Voice Chat 1.0.3 runtime package was not bundled"
