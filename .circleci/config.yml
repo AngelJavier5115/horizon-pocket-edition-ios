@@ -101,8 +101,8 @@ jobs:
               echo "Realtime-safe RNNoise queue is missing"
               exit 1
             }
-            grep -q 'processor.push_sample(sample, &mic)' "$generated_audio" || {
-              echo "RNNoise is not processed by the dedicated worker"
+            grep -q 'processor.push_sample(sample, &mic, voice_mode)' "$generated_audio" || {
+              echo "RNNoise is not processed by the mode-aware dedicated worker"
               exit 1
             }
             grep -q 'crate::voice_chat::engine::noise_suppression_active()' "$generated_audio" || {
