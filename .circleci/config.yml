@@ -42,6 +42,7 @@ jobs:
       - run:
           name: Prepare JK Voice Chat 1.0.3 mixins
           command: |
+            python3 -m py_compile tools/prepare_jk_voice_chat.py
             source "$BASH_ENV"
             python3 tools/prepare_jk_voice_chat.py --bundle-only
       - run:
@@ -84,12 +85,40 @@ jobs:
               echo "RNNoise processor is missing from the generated microphone backend"
               exit 1
             }
-            grep -q 'crate::voice_chat::engine::noise_suppression_enabled()' "$generated_audio" || {
+            grep -q 'fn start_rnnoise_worker(' "$generated_audio" || {
+              echo "Dedicated RNNoise worker is missing from the generated microphone backend"
+              exit 1
+            }
+            grep -q 'voice_chat-rnnoise' "$generated_audio" || {
+              echo "RNNoise worker thread is not present"
+              exit 1
+            }
+            grep -q 'rtrb::RingBuffer::<f32>::new' "$generated_audio" || {
+              echo "Realtime-safe RNNoise queue is missing"
+              exit 1
+            }
+            grep -q 'processor.push_sample(sample, &mic)' "$generated_audio" || {
+              echo "RNNoise is not processed by the dedicated worker"
+              exit 1
+            }
+            grep -q 'crate::voice_chat::engine::noise_suppression_active()' "$generated_audio" || {
+              echo "Mode-aware RNNoise activity gate is missing"
+              exit 1
+            }
+            grep -q 'noise_suppression_generation()' "$generated_audio" || {
+              echo "RNNoise state-reset generation is missing"
+              exit 1
+            }
+            grep -q 'noise_suppression_enabled()' "$generated_audio" || {
               echo "RNNoise setting is not connected to the microphone backend"
               exit 1
             }
             grep -q 'nnnoiseless = "0.5.2"' crates/horizon-client/Cargo.toml || {
               echo "Pinned pure-Rust RNNoise dependency is missing"
+              exit 1
+            }
+            grep -q 'rtrb = "0.4.1"' crates/horizon-client/Cargo.toml || {
+              echo "Pinned SPSC queue dependency is missing"
               exit 1
             }
             grep -q 'NoiseSuppression' crates/horizon-client/src/voice_chat/engine/ui/mod.rs || {

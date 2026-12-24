@@ -120,25 +120,77 @@ def main() -> None:
     voice_file = voice / "engine/voice.rs"
     replace_once(
         voice_file,
+        "use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status};\n",
+        "use crate::net::{Conn, Controls, IDLE_LEVEL_DB, Mode, Redirect, Shared, Status};\n",
+    )
+    replace_once(
+        voice_file,
+        "use std::sync::atomic::{AtomicBool, Ordering};\n",
+        "use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};\n",
+    )
+    replace_once(
+        voice_file,
         "static SOUND_CARD: AtomicBool = AtomicBool::new(true);\n",
         "static SOUND_CARD: AtomicBool = AtomicBool::new(true);\n"
-        "static NOISE_SUPPRESSION: AtomicBool = AtomicBool::new(true);\n\n"
+        "static NOISE_SUPPRESSION: AtomicBool = AtomicBool::new(true);\n"
+        "static NOISE_SUPPRESSION_ACTIVE: AtomicBool = AtomicBool::new(false);\n"
+        "static NOISE_SUPPRESSION_GENERATION: AtomicU64 = AtomicU64::new(0);\n\n"
         "pub fn noise_suppression_enabled() -> bool {\n"
         "    NOISE_SUPPRESSION.load(Ordering::Relaxed)\n"
+        "}\n\n"
+        "pub fn noise_suppression_active() -> bool {\n"
+        "    NOISE_SUPPRESSION_ACTIVE.load(Ordering::Acquire)\n"
+        "}\n\n"
+        "pub fn noise_suppression_generation() -> u64 {\n"
+        "    NOISE_SUPPRESSION_GENERATION.load(Ordering::Acquire)\n"
+        "}\n\n"
+        "fn update_noise_suppression_activity(controls: &Controls) {\n"
+        "    let active = NOISE_SUPPRESSION.load(Ordering::Relaxed)\n"
+        "        && !controls.muted\n"
+        "        && !controls.disabled\n"
+        "        && match controls.mode {\n"
+        "            Mode::PushToTalk => controls.ptt || controls.whisper,\n"
+        "            Mode::Voice => true,\n"
+        "        };\n"
+        "    if NOISE_SUPPRESSION_ACTIVE.swap(active, Ordering::AcqRel) != active {\n"
+        "        NOISE_SUPPRESSION_GENERATION.fetch_add(1, Ordering::Release);\n"
+        "    }\n"
         "}\n",
     )
     replace_once(
         voice_file,
-        "        let s = &self.settings;\n",
+        "        let s = &self.settings;\n        let mut c = self.shared.controls.lock().unwrap();\n",
         "        let s = &self.settings;\n"
-        "        NOISE_SUPPRESSION.store(s.noise_suppression, Ordering::Relaxed);\n",
+        "        NOISE_SUPPRESSION.store(s.noise_suppression, Ordering::Relaxed);\n"
+        "        let mut c = self.shared.controls.lock().unwrap();\n",
+    )
+    replace_once(
+        voice_file,
+        "        c.player_volumes = s\n            .player_volumes\n            .iter()\n            .map(|(uuid, volume)| (*uuid, *volume as f32 / 100.0))\n            .collect();\n",
+        "        c.player_volumes = s\n            .player_volumes\n            .iter()\n            .map(|(uuid, volume)| (*uuid, *volume as f32 / 100.0))\n            .collect();\n"
+        "        update_noise_suppression_activity(&c);\n",
+    )
+    replace_once(
+        voice_file,
+        "        Key::PushToTalk => v.shared.controls.lock().unwrap().ptt = down,\n"
+        "        Key::Whisper => v.shared.controls.lock().unwrap().whisper = down,\n",
+        "        Key::PushToTalk => {\n"
+        "            let mut controls = v.shared.controls.lock().unwrap();\n"
+        "            controls.ptt = down;\n"
+        "            update_noise_suppression_activity(&controls);\n"
+        "        }\n"
+        "        Key::Whisper => {\n"
+        "            let mut controls = v.shared.controls.lock().unwrap();\n"
+        "            controls.whisper = down;\n"
+        "            update_noise_suppression_activity(&controls);\n"
+        "        }\n",
     )
 
     engine_file = voice / "engine/mod.rs"
     replace_once(
         engine_file,
         "    Tick, key, load, mic_queue, mixer, payload, reload, set_language, settings_buttons,\n",
-        "    Tick, key, load, mic_queue, mixer, noise_suppression_enabled, payload, reload, set_language, settings_buttons,\n",
+        "    Tick, key, load, mic_queue, mixer, noise_suppression_active, noise_suppression_enabled, noise_suppression_generation, payload, reload, set_language, settings_buttons,\n",
     )
 
     ui_mod = voice / "engine/ui/mod.rs"
@@ -252,6 +304,7 @@ def main() -> None:
         client_manifest, "ios", 'opus-rs = { path = "../opus-rs" }'
     )
     add_target_dependency(client_manifest, "ios", 'nnnoiseless = "0.5.2"')
+    add_target_dependency(client_manifest, "ios", 'rtrb = "0.4.1"')
     replace_once(
         client / "src/lib.rs",
         "pub mod game;\n",
@@ -306,14 +359,61 @@ def main() -> None:
         raise SystemExit("microphone session is configured after the CPAL output stream starts")
     if audio_text.index("microphone_permission") > audio_text.index("pick_device(host, &choice.0, true)"):
         raise SystemExit("microphone permission gate is after CPAL input-device enumeration")
-    # Stateful RNNoise processor: 480-sample frames at 48 kHz mono.
+    # RNNoise runs on its own worker. The CPAL callback only resamples and
+    # writes into a bounded, wait-free SPSC queue; it never runs the neural net.
     audio_text = audio_text.replace(
         "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};",
-        "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};\nuse nnnoiseless::DenoiseState;",
+        "use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};" + chr(10)
+        + "use nnnoiseless::DenoiseState;" + chr(10)
+        + "use rtrb::RingBuffer;",
     )
     audio_text = audio_text.replace(
-        "fn input<T: SizedSample + Send + 'static>(",
-        """struct RnNoiseProcessor {
+        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {",
+        "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(InputStream, String), String> {",
+    )
+    worker_source = r"""
+const RNNOISE_QUEUE_CAPACITY: usize = 4_800;
+
+struct RnNoiseWorker {
+    stop: Arc<AtomicBool>,
+    wake: std::thread::Thread,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for RnNoiseWorker {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.wake.unpark();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct InputStream {
+    stream: Option<Stream>,
+    worker: Option<RnNoiseWorker>,
+}
+
+impl InputStream {
+    fn play(&self) -> Result<(), String> {
+        self.stream
+            .as_ref()
+            .expect("input stream is present")
+            .play()
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl Drop for InputStream {
+    fn drop(&mut self) {
+        // Stop CoreAudio callbacks before joining the processing worker.
+        drop(self.stream.take());
+        drop(self.worker.take());
+    }
+}
+
+struct RnNoiseProcessor {
     state: Box<DenoiseState<'static>>,
     input: [f32; DenoiseState::FRAME_SIZE],
     output: [f32; DenoiseState::FRAME_SIZE],
@@ -332,42 +432,194 @@ impl RnNoiseProcessor {
         }
     }
 
-    fn push(&mut self, samples: &[f32], mic: &MicQueue) {
-        for sample in samples {
-            self.input[self.filled] = sample.clamp(-1.0, 1.0) * 32767.0;
-            self.filled += 1;
-            if self.filled == DenoiseState::FRAME_SIZE {
-                self.state.process_frame(&mut self.output, &self.input);
-                // Preserve the first frame: RNNoise documents a startup fade-in transient.
-                if self.first {
-                    for (out, input) in self.output.iter_mut().zip(self.input.iter()) {
-                        *out = *input / 32768.0;
-                    }
-                    self.first = false;
-                } else {
-                    for sample in &mut self.output {
-                        *sample /= 32768.0;
-                    }
+    fn reset(&mut self) {
+        self.state = DenoiseState::new();
+        self.filled = 0;
+        self.first = true;
+    }
+
+    fn push_sample(&mut self, sample: f32, mic: &MicQueue) {
+        self.input[self.filled] = sample.clamp(-1.0, 1.0) * 32767.0;
+        self.filled += 1;
+        if self.filled == DenoiseState::FRAME_SIZE {
+            self.state.process_frame(&mut self.output, &self.input);
+            // Preserve the first frame after activation to avoid a startup transient.
+            if self.first {
+                for (out, input) in self.output.iter_mut().zip(self.input.iter()) {
+                    *out = *input / 32768.0;
                 }
-                mic.push(&self.output);
-                self.filled = 0;
+                self.first = false;
+            } else {
+                for sample in &mut self.output {
+                    *sample /= 32768.0;
+                }
             }
+            mic.push(&self.output);
+            self.filled = 0;
         }
     }
 }
 
-fn input<T: SizedSample + Send + 'static>(""",
-    )
+fn start_rnnoise_worker(
+    mic: Arc<MicQueue>,
+) -> Result<(rtrb::Producer<f32>, RnNoiseWorker), String> {
+    let (producer, mut consumer) = RingBuffer::<f32>::new(RNNOISE_QUEUE_CAPACITY);
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let thread = std::thread::Builder::new()
+        .name("voice_chat-rnnoise".into())
+        .spawn(move || {
+            let mut processor = RnNoiseProcessor::new();
+            let mut generation =
+                crate::voice_chat::engine::noise_suppression_generation();
+
+            while !worker_stop.load(Ordering::Acquire) {
+                let current_generation =
+                    crate::voice_chat::engine::noise_suppression_generation();
+                if current_generation != generation {
+                    processor.reset();
+                    generation = current_generation;
+                }
+
+                if !crate::voice_chat::engine::noise_suppression_active() {
+                    while consumer.pop().is_ok() {}
+                    std::thread::park();
+                    continue;
+                }
+
+                let mut consumed = false;
+                while let Ok(sample) = consumer.pop() {
+                    if !crate::voice_chat::engine::noise_suppression_active() {
+                        break;
+                    }
+                    processor.push_sample(sample, &mic);
+                    consumed = true;
+                }
+                if !consumed {
+                    // The capture callback unparks this worker after queuing samples.
+                    std::thread::park();
+                }
+            }
+        })
+        .map_err(|error| format!("starting RNNoise worker: {error}"))?;
+    let wake = thread.thread().clone();
+    Ok((
+        producer,
+        RnNoiseWorker {
+            stop,
+            wake,
+            thread: Some(thread),
+        },
+    ))
+}
+"""
     audio_text = audio_text.replace(
-        "    let mut mono = Vec::new();",
-        "    let mut mono = Vec::new();\n    let mut denoiser = crate::voice_chat::engine::noise_suppression_enabled().then(RnNoiseProcessor::new);",
+        "fn input<T: SizedSample + Send + 'static>(",
+        worker_source + chr(10) + "fn input<T: SizedSample + Send + 'static>(",
+        1,
     )
-    audio_text = audio_text.replace(
-        "                mic.push(&mono);",
-        "                if let Some(denoiser) = denoiser.as_mut() {\n                    denoiser.push(&mono, &mic);\n                } else {\n                    mic.push(&mono);\n                }",
+    old_input = """fn input<T: SizedSample + Send + 'static>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    mic: Arc<MicQueue>,
+    convert: fn(T) -> f32,
+) -> Result<Stream, String> {
+    let channels = config.channels as usize;
+    let mut resampler = Resampler::new(config.sample_rate.0);
+    let mut mono = Vec::new();
+    device
+        .build_input_stream(
+            config,
+            move |data: &[T], _| {
+                mono.clear();
+                for frame in data.chunks(channels) {
+                    let sum: f32 = frame.iter().map(|s| convert(*s)).sum();
+                    resampler.push(sum / frame.len() as f32, &mut mono);
+                }
+                mic.push(&mono);
+            },
+            |e| eprintln!("voice_chat: microphone error: {e}"),
+            None,
+        )
+        .map_err(|e| e.to_string())
+}"""
+    new_input = """fn input<T: SizedSample + Send + 'static>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    mic: Arc<MicQueue>,
+    convert: fn(T) -> f32,
+) -> Result<InputStream, String> {
+    let channels = config.channels as usize;
+    let mut resampler = Resampler::new(config.sample_rate.0);
+    let mut mono = Vec::with_capacity(2048);
+    let (mut producer, worker) =
+        if crate::voice_chat::engine::noise_suppression_enabled() {
+            let (producer, worker) = start_rnnoise_worker(mic.clone())?;
+            (Some(producer), Some(worker))
+        } else {
+            (None, None)
+        };
+    let wake = worker.as_ref().map(|worker| worker.wake.clone());
+
+    let stream = device
+        .build_input_stream(
+            config,
+            move |data: &[T], _| {
+                mono.clear();
+                for frame in data.chunks(channels) {
+                    let sum: f32 = frame.iter().map(|s| convert(*s)).sum();
+                    resampler.push(sum / frame.len() as f32, &mut mono);
+                }
+
+                if let Some(producer) = producer.as_mut() {
+                    // In PTT mode the worker sleeps between presses. In voice mode
+                    // the atomic remains true so silence can still be analysed.
+                    if crate::voice_chat::engine::noise_suppression_active() {
+                        for sample in &mono {
+                            if producer.push(*sample).is_err() {
+                                // Bounded queue: drop newest samples rather than block CoreAudio.
+                                break;
+                            }
+                        }
+                        if let Some(wake) = &wake {
+                            wake.unpark();
+                        }
+                    }
+                } else {
+                    mic.push(&mono);
+                }
+            },
+            |e| eprintln!("voice_chat: microphone error: {e}"),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+
+    Ok(InputStream {
+        stream: Some(stream),
+        worker,
+    })
+}"""
+    if old_input not in audio_text:
+        raise SystemExit("upstream CPAL input function changed; refusing unsafe RNNoise replacement")
+    audio_text = audio_text.replace(old_input, new_input, 1)
+    required_worker_fragments = (
+        "struct RnNoiseWorker",
+        "struct InputStream",
+        "fn start_rnnoise_worker(",
+        "voice_chat-rnnoise",
+        "rtrb::RingBuffer::<f32>::new",
+        "noise_suppression_active()",
+        "noise_suppression_enabled()",
+        "processor.push_sample(sample, &mic)",
     )
-    if "struct RnNoiseProcessor" not in audio_text or "denoiser.push(&mono, &mic)" not in audio_text:
-        raise SystemExit("failed to integrate the RNNoise streaming processor")
+    missing_worker_fragments = [
+        fragment for fragment in required_worker_fragments if fragment not in audio_text
+    ]
+    if missing_worker_fragments:
+        raise SystemExit(
+            "worker-based RNNoise pipeline is incomplete: "
+            + ", ".join(missing_worker_fragments)
+        )
     # CPAL 0.16's iOS CoreAudio backend exposes F32; the failure is
     # in RemoteIO configuration/permission, not a missing PCM conversion.
     audio_text = audio_text.replace(
