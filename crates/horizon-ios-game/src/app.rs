@@ -147,7 +147,7 @@ pub fn main() {
     if let Err(e) = std::env::set_current_dir(&home) {
         eprintln!("Horizon: cannot enter {}: {e}", home.display());
     }
-    // Before the game makes a sound: Earshot needs a recording-capable iOS session.
+    // Before the game makes a sound: JK Voice Chat needs a recording-capable iOS session.
     // MixWithOthers keeps music from other apps playing beside the game.
     if !horizon_gamecontroller::audio_session::voice_chat_beside_others() {
         eprintln!("Horizon: could not configure the iOS audio session for voice chat");
