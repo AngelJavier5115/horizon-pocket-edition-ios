@@ -334,7 +334,7 @@ impl RnNoiseProcessor {
 
     fn push(&mut self, samples: &[f32], mic: &MicQueue) {
         for sample in samples {
-            self.input[self.filled] = sample.clamp(-1.0, 1.0) * 32768.0;
+            self.input[self.filled] = sample.clamp(-1.0, 1.0) * 32767.0;
             self.filled += 1;
             if self.filled == DenoiseState::FRAME_SIZE {
                 self.state.process_frame(&mut self.output, &self.input);
@@ -360,7 +360,7 @@ fn input<T: SizedSample + Send + 'static>(""",
     )
     audio_text = audio_text.replace(
         "    let mut mono = Vec::new();",
-        "    let mut mono = Vec::new();\n    let mut denoiser = voice_chat::engine::noise_suppression_enabled().then(RnNoiseProcessor::new);",
+        "    let mut mono = Vec::new();\n    let mut denoiser = crate::voice_chat::engine::noise_suppression_enabled().then(RnNoiseProcessor::new);",
     )
     audio_text = audio_text.replace(
         "                mic.push(&mono);",
