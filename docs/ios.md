@@ -18,11 +18,19 @@ What differs from Android, because iOS does not allow it or does it another way:
   the app carries instead of being prepared with Java.
 - **Your game folder** is the app's Documents: "Horizon PE" under On My iPhone in the Files app.
 - **Updates** come as a new IPA. When a newer release of the app's own edition is out, a card
-  over the title screen offers it (Update, Tomorrow, No): Update downloads the release's IPA,
-  checks it against the SHA-256 GitHub gives, and opens the share sheet on it for the sideloading
-  app, since iOS lets no app install another by itself. An app built in a fork, or with native
-  mods, is told how to update there instead. There is no separate recovery window before the
-  game starts.
+  over the title screen offers it (Update, Tomorrow, No), and the title's Updates button opens the
+  same card any time. iOS lets no app install another by itself, so Update hands the release's
+  address to the app the player installs the game with, by that app's own link
+  (`crates/horizon-client/src/store_links.rs`): SideStore, AltStore or FlareStore. The first time
+  the card asks which. iOS says whether the app opened and nothing more, so the card stays, with
+  the link to open again and **Get the IPA**: that downloads the release's IPA, checks it against
+  the SHA-256 GitHub gives, and opens the share sheet on it. Inside LiveContainer, which takes no
+  release while the game runs, the card copies the address and says where to paste it. An app
+  built in a fork, or with catalog mods, is told how it is updated instead. There is no separate
+  recovery window before the game starts.
+- **The update lists** (`packaging/ios/sources`, one per edition) are sources in AltStore's format:
+  an app that has one shows new versions itself. `tools/ios_sources.py make` writes them from the
+  releases, and they are read from `main`, so a release is in them once that commit is there.
 
 ## Catalog mods
 

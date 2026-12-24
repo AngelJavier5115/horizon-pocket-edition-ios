@@ -1,5 +1,5 @@
 //! iOS: where Horizon PE's releases come out, and which of them is an update of this app: for
-//! the update prompt (game/update_offer.rs).
+//! the update card (update_card.rs).
 //!
 //! The app comes in two editions, released side by side in one repository: Horizon PE (tags
 //! `v1.0.0`, `v1.0.1`, ...) and Horizon PE: Shared Worlds, which adds shared worlds and voice

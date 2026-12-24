@@ -58,7 +58,7 @@ accounts stay.
 
 **You need:** iOS 16 or newer, about 2 GB free, and a sideloading app
 ([SideStore](https://sidestore.io), [AltStore](https://altstore.io),
-[Sideloadly](https://sideloadly.io) or
+[Sideloadly](https://sideloadly.io), FlareStore or
 [LiveContainer](https://github.com/LiveContainer/LiveContainer)).
 
 1. Download the `.ipa` from the table above.
@@ -68,10 +68,34 @@ accounts stay.
 
 | | |
 | --- | --- |
-| **Updates** | The title screen shows a card when a new version is out. Tap **Update**. Nothing is lost |
+| **Updates** | The title screen shows a card when a new version is out: [how updating works](#updating) |
 | **Free Apple ID** | The app must be refreshed every 7 days. SideStore and AltStore do it for you |
 | **Your files** | Files app > **On My iPhone > Horizon PE**: worlds are in `saves` |
 | **Add a world, pack or skin** | Open its file with Horizon PE from Files or Safari |
+
+### Updating
+
+The title screen shows a card when a new version is out, and its **Updates** button looks for one
+any time. Tap **Update** and pick the app you installed the game with. The next time it is one tap.
+Your worlds, settings and accounts stay.
+
+| You use | What happens |
+| --- | --- |
+| **SideStore, AltStore, FlareStore** | It opens with the update, downloads it and installs it over the game |
+| **LiveContainer** | The card copies the update's link and opens LiveContainer. Tap **+**, **Install from URL**, paste it, and pick the game you have, not **Install as new** |
+| **Anything else** | **Get the IPA** downloads the update and opens the share sheet: pick your app, or **Save to Files** |
+| **Your own mods built in** | Options > Mods > **Build** makes the new version with them |
+
+**The update list.** SideStore, AltStore, FlareStore and LiveContainer can also show new versions by
+themselves. Tap **Updates** > **Add the update list** in the game, or add your edition's link as a
+source:
+
+- Horizon PE: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe.json`
+- Shared Worlds: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe-shared-worlds.json`
+- Shared Worlds + Mods: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe-shared-worlds-mods.json`
+
+In SideStore and AltStore, install the game from that source once (over the one you have). From then
+on they show its updates under My Apps.
 
 ## 3. Controls
 

@@ -791,20 +791,21 @@ impl Game<'_> {
     }
 
     /// Horizon PE, iOS: the title's own cards (a newer release's, the catalog, What's New) and
-    /// its Catalog and What's New buttons, in the order they take a finger.
+    /// its Catalog, What's New and Updates buttons, in the order they take a finger.
     #[cfg(target_os = "ios")]
     fn title_cards_touch(&mut self, t: &winit::event::Touch) -> bool {
-        self.update_offer_touch(t)
+        self.updates_touch(t)
             || self.catalog_touch(t)
             || self.whats_new_touch(t)
             || self.title_catalog_touch(t)
             || self.title_whats_new_touch(t)
+            || self.title_updates_touch(t)
     }
 
     /// Horizon PE, iOS: one of the title's own cards is open over it.
     #[cfg(target_os = "ios")]
     pub(super) fn title_card_open(&self) -> bool {
-        self.update_offer_open() || self.catalog_open() || self.whats_new_open()
+        self.updates_open() || self.catalog_open() || self.whats_new_open()
     }
 
     /// Horizon PE, iOS: those cards and buttons read fingers alone, so a mouse could not press
@@ -839,7 +840,7 @@ impl Game<'_> {
             WindowEvent::MouseWheel { delta, .. } if open => {
                 // The card on top: the catalog, then a newer release's (which has nothing to
                 // scroll), then What's New.
-                if !self.catalog_wheel(delta) && !self.update_offer_open() {
+                if !self.catalog_wheel(delta) && !self.updates_open() {
                     self.whats_new_wheel(delta);
                 }
                 true

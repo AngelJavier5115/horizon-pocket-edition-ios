@@ -228,7 +228,8 @@ mod uikit {
         encode::{Encode, Encoding},
         msg_send,
         rc::Retained,
-        runtime::AnyObject,
+        runtime::{AnyObject, Bool},
+        sel,
     };
     use objc2_foundation::NSString;
     use std::ffi::c_void;
@@ -508,30 +509,75 @@ mod uikit {
         }
     }
 
+    fn ns_url(url: &str) -> Option<Retained<AnyObject>> {
+        let text = NSString::from_str(url);
+        // SAFETY: a Foundation call with a live string; nil for what is no address.
+        unsafe { msg_send![class!(NSURL), URLWithString: &*text] }
+    }
+
     pub fn open_url(url: &str) -> bool {
-        let Some(app) = application() else {
+        open_app(url, Box::new(|_| {}))
+    }
+
+    pub fn open_app(url: &str, opened: Box<dyn FnOnce(bool)>) -> bool {
+        let (Some(app), Some(url)) = (application(), ns_url(url)) else {
             return false;
         };
-        let text = NSString::from_str(url);
-        // SAFETY: main-thread UIKit calls with live objects; openURL accepts a nil completion.
+        let opened = std::cell::Cell::new(Some(opened));
+        let handler = block2::RcBlock::new(move |ok: Bool| {
+            if let Some(opened) = opened.take() {
+                opened(ok.as_bool());
+            }
+        });
+        // SAFETY: main-thread UIKit calls with live objects; UIKit copies the handler, and calls
+        // it on the main thread.
         unsafe {
-            let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*text];
-            let Some(url) = url else {
-                return false;
-            };
             let options: Option<Retained<AnyObject>> = msg_send![class!(NSDictionary), dictionary];
             let Some(options) = options else {
                 return false;
             };
-            let completion: *const c_void = std::ptr::null();
             let _: () = msg_send![
                 &*app,
                 openURL: &*url,
                 options: &*options,
-                completionHandler: completion
+                completionHandler: &*handler
             ];
         }
         true
+    }
+
+    pub fn can_open(url: &str) -> bool {
+        let (Some(app), Some(url)) = (application(), ns_url(url)) else {
+            return false;
+        };
+        // SAFETY: a main-thread UIKit call with live objects.
+        unsafe { msg_send![&*app, canOpenURL: &*url] }
+    }
+
+    pub fn bundle_folder() -> Option<String> {
+        // SAFETY: NSBundle is thread-safe; its path is an NSString.
+        let path: Option<Retained<NSString>> = unsafe {
+            let bundle: Option<Retained<AnyObject>> = msg_send![class!(NSBundle), mainBundle];
+            let bundle = bundle?;
+            msg_send![&*bundle, bundlePath]
+        };
+        let path = path?.to_string();
+        let name = std::path::Path::new(&path).file_name()?;
+        name.to_str().map(str::to_owned)
+    }
+
+    pub fn live_container_scheme() -> Option<String> {
+        // SAFETY: LiveContainer adds this method to NSUserDefaults, which gives an NSString; it is
+        // asked only where the class says it answers it.
+        unsafe {
+            let class = class!(NSUserDefaults);
+            let answers: bool = msg_send![class, respondsToSelector: sel!(lcAppUrlScheme)];
+            if !answers {
+                return None;
+            }
+            let scheme: Option<Retained<NSString>> = msg_send![class, lcAppUrlScheme];
+            scheme.map(|s| s.to_string())
+        }
     }
 
     #[link(name = "UIKit", kind = "framework")]
@@ -1054,6 +1100,48 @@ pub fn open_url(url: &str) -> bool {
         let _ = url;
         false
     }
+}
+
+/// Open `url` in the app it belongs to, and tell `opened` whether iOS did, on the main thread and
+/// maybe before this returns: false when no app on the phone takes it, or the player said no.
+/// False, and `opened` never told, when it could not be asked (off the main thread, no address).
+pub fn open_app(url: &str, opened: Box<dyn FnOnce(bool)>) -> bool {
+    #[cfg(target_os = "ios")]
+    return uikit::open_app(url, opened);
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (url, opened);
+        false
+    }
+}
+
+/// Whether an app on the phone takes `url`: only for the schemes the Info.plist names
+/// (`LSApplicationQueriesSchemes`), and only on the main thread.
+pub fn can_open(url: &str) -> bool {
+    #[cfg(target_os = "ios")]
+    return uikit::can_open(url);
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = url;
+        false
+    }
+}
+
+/// The name of the folder the app runs from (`HorizonPE.app`; inside LiveContainer the one it
+/// lists the app by).
+pub fn bundle_folder() -> Option<String> {
+    #[cfg(target_os = "ios")]
+    return uikit::bundle_folder();
+    #[cfg(not(target_os = "ios"))]
+    None
+}
+
+/// The URL scheme of the LiveContainer the app runs in, where one says so.
+pub fn live_container_scheme() -> Option<String> {
+    #[cfg(target_os = "ios")]
+    return uikit::live_container_scheme();
+    #[cfg(not(target_os = "ios"))]
+    None
 }
 
 /// Add the image at `path` to the photo library (asking for permission the first time).

@@ -227,6 +227,10 @@ pub mod voxel_occlusion;
 pub use voxel_occlusion as entity_culling;
 // Horizon PE: a release's notes, shown once (game/pocket/whats_new.rs).
 pub mod whats_new;
+// Horizon PE: the update card on iOS (game/pocket/updates.rs), and what it hands to which app.
+pub mod store_links;
+pub mod update_card;
+pub mod update_card_view;
 pub mod win_screen;
 pub mod world_primitives;
 pub mod world_spawn;

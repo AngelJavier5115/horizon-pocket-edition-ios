@@ -203,6 +203,15 @@
 	     description present before any motion API is touched. -->
 	<key>NSMotionUsageDescription</key>
 	<string>Horizon PE aims with the phone's gyroscope when the touch layout asks for it.</string>
+	<!-- The apps that install the game (crates/horizon-client/src/store_links.rs): iOS says whether one
+	     is on the phone only for the schemes named here. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>sidestore</string>
+		<string>altstore</string>
+		<string>flarestore</string>
+		<string>livecontainer</string>
+	</array>
 	<!-- Without it an iPhone caps every app at 60 Hz; with it ProMotion follows the game's frames. -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>

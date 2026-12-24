@@ -300,7 +300,7 @@ impl Game<'_> {
         // iOS: no offer of a folder (the Files app shows the game's).
         #[cfg(target_os = "ios")]
         {
-            self.poll_update_offer();
+            self.poll_updates();
             self.poll_native_builds();
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]

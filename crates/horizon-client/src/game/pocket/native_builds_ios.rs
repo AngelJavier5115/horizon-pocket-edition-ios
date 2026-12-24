@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Where the app was built from: an app of another repository than this port's own is not
-/// updated from this port's releases (`official_build`).
+/// updated from this port's releases (`update_kind`).
 const REPO: &str = match option_env!("HORIZON_IOS_REPO") {
     Some(repo) => repo,
     None => "shopifygav222/horizon-pocket-edition-ios",
@@ -223,12 +223,18 @@ fn edition_mods() -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether this app is a release of this port's own repository as it came: not built in a
-/// player's fork, and with no mods beyond its edition's. Only such an app is updated by
-/// installing the next release over it (game/starling/update_offer.rs): a release has no catalog
-/// mods.
-pub(super) fn official_build() -> bool {
-    REPO == horizon_client::ios_releases::REPOSITORY && built_catalog_mods().is_empty()
+/// How this app is updated (game/pocket/updates.rs). Only a release of this port's own repository
+/// as it came, not built in a player's fork and with no mods beyond its edition's, has the next
+/// one installed over it: a release has no catalog mods.
+pub(super) fn update_kind() -> horizon_client::update_card::Kind {
+    use horizon_client::update_card::Kind;
+    if REPO != horizon_client::ios_releases::REPOSITORY {
+        Kind::Fork
+    } else if built_catalog_mods().is_empty() {
+        Kind::Release
+    } else {
+        Kind::Mods
+    }
 }
 
 /// What [`folder_mods_on`] finds.

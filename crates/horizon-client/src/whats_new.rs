@@ -186,31 +186,69 @@ const FIXED_1_1_5: &[&str] = &[
 
 /// 1.1.5's notes under a later release's: all of them (it had no Controls part).
 const EARLIER_1_1_5: Earlier = Earlier {
-    heading: "In 1.1.5, the release before",
+    heading: "In 1.1.5",
     version: "1.1.5",
     controls: &[],
     new: NEW_1_1_5,
     fixed: FIXED_1_1_5,
 };
 
+const NEW_1_1_6: &[&str] = &[
+    "The Catalog is rebuilt: pick a category, or search by name or what a mod does.",
+    "Every slider in the settings has a - and a + button.",
+    "A Shaders switch turns your shader pack off, and the same one back on.",
+];
+const FIXED_1_1_6: &[&str] = &[
+    "Universal Anger works for piglins, wolves, bees, endermen and polar bears.",
+    "Create New World: Open Pack Folder opens the folder and finds your packs.",
+    "HDR no longer darkens the world behind see-through buttons.",
+    "Menus and F3 stay clear of the notch and the Dynamic Island.",
+    "Frame Generation rests while it would only slow the game, and says so.",
+    "Control layouts made by other tools load, or say why they can't.",
+    "A mod too new for this app no longer stops your build: the Mods page names it.",
+];
+
+/// 1.1.6's notes under a later release's: all of them (it had no Controls part).
+const EARLIER_1_1_6: Earlier = Earlier {
+    heading: "In 1.1.6, the release before",
+    version: "1.1.6",
+    controls: &[],
+    new: NEW_1_1_6,
+    fixed: FIXED_1_1_6,
+};
+
 const NOTES: &[Notes] = &[
+    Notes {
+        version: "1.1.7",
+        controls: &[],
+        new: &[
+            "Updates go straight to your sideloading app: SideStore, AltStore or FlareStore.",
+            "In LiveContainer, the update card copies the link and says where to paste it.",
+            "Updates, a button on the title screen, looks for a new version any time.",
+            "An update list: your sideloading app can show new versions by itself.",
+        ],
+        fixed: &[
+            "An app with your own mods is told to update from Options > Mods.",
+            "A downloaded update waits for the title screen, not over your world.",
+        ],
+        // 1.1.6 to 1.1.0 came out in the weeks before: their news is said again, the newest
+        // first, for whoever skipped them. 1.1.2's part names the New mods button.
+        earlier: &[
+            EARLIER_1_1_6,
+            EARLIER_1_1_5,
+            EARLIER_1_1_4,
+            EARLIER_1_1_3,
+            EARLIER_1_1_2,
+            EARLIER_1_1_1,
+            EARLIER_1_1_0,
+        ],
+        mods_list: true,
+    },
     Notes {
         version: "1.1.6",
         controls: &[],
-        new: &[
-            "The Catalog is rebuilt: pick a category, or search by name or what a mod does.",
-            "Every slider in the settings has a - and a + button.",
-            "A Shaders switch turns your shader pack off, and the same one back on.",
-        ],
-        fixed: &[
-            "Universal Anger works for piglins, wolves, bees, endermen and polar bears.",
-            "Create New World: Open Pack Folder opens the folder and finds your packs.",
-            "HDR no longer darkens the world behind see-through buttons.",
-            "Menus and F3 stay clear of the notch and the Dynamic Island.",
-            "Frame Generation rests while it would only slow the game, and says so.",
-            "Control layouts made by other tools load, or say why they can't.",
-            "A mod too new for this app no longer stops your build: the Mods page names it.",
-        ],
+        new: NEW_1_1_6,
+        fixed: FIXED_1_1_6,
         // 1.1.5 to 1.1.0 came out in the weeks before: their news is said again, the newest
         // first, for whoever skipped them. 1.1.2's part names the New mods button.
         earlier: &[
@@ -509,6 +547,10 @@ mod tests {
             due("1.1.6", Some("1.1.5")).map(|n| n.version),
             Some("1.1.6")
         );
+        assert_eq!(
+            due("1.1.7", Some("1.1.6")).map(|n| n.version),
+            Some("1.1.7")
+        );
     }
 
     /// The app's own version has its notes: the card shows on the first start with it.
@@ -599,15 +641,17 @@ mod tests {
         );
     }
 
-    /// 1.1.6's card has its own notes, then those of 1.1.5 down to 1.1.0; 1.1.2's had 1.1.1's
+    /// 1.1.7's card has its own notes, then those of 1.1.6 down to 1.1.0; 1.1.2's had 1.1.1's
     /// and 1.1.0's.
     #[test]
     fn the_newest_card_carries_the_releases_before_it_in_order() {
-        let notes = notes("1.1.6").expect("1.1.6's notes");
+        let notes = notes("1.1.7").expect("1.1.7's notes");
         let carried: Vec<_> = notes.earlier.iter().map(|e| e.version).collect();
         assert_eq!(
             carried,
-            ["1.1.5", "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0"]
+            [
+                "1.1.6", "1.1.5", "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0"
+            ]
         );
         // Its 1.1.2 part names the New mods button: the card has it.
         assert!(notes.mods_list);
@@ -646,8 +690,8 @@ mod tests {
             }
         }
         assert_eq!(
-            carried, 21,
-            "1.1.1 carries one release, 1.1.2 two, and so on to 1.1.6's six"
+            carried, 28,
+            "1.1.1 carries one release, 1.1.2 two, and so on to 1.1.7's seven"
         );
     }
 

@@ -3,7 +3,7 @@ use crate::hud::{GuiScale, HudAtlas, HudBatch, Rect};
 
 /// Screens an iPhone or iPad has, in pixels, with how far the notch, the Dynamic Island and the
 /// home bar reach in from the left, top, right and bottom.
-const SCREENS: [(&str, [u32; 2], [f32; 4]); 8] = [
+pub(crate) const SCREENS: [(&str, [u32; 2], [f32; 4]); 8] = [
     ("iPhone SE", [1334, 750], [0.0; 4]),
     ("iPhone 13 mini", [2340, 1080], [150.0, 0.0, 150.0, 63.0]),
     ("iPhone 15 Pro", [2556, 1179], [177.0, 0.0, 177.0, 63.0]),
@@ -28,13 +28,13 @@ fn layout(pixels: [u32; 2], insets: [f32; 4], foot: bool) -> Layout {
     )
 }
 
-fn apart(a: [f32; 4], b: [f32; 4]) -> bool {
+pub(crate) fn apart(a: [f32; 4], b: [f32; 4]) -> bool {
     let gone = |i: usize| a[i] + a[i + 2] <= b[i] + 0.01 || b[i] + b[i + 2] <= a[i] + 0.01;
     gone(0) || gone(1)
 }
 
 /// To a unit: what is drawn stands on whole pixels, and a pixel is a unit at the most.
-fn within(inner: [f32; 4], outer: [f32; 4]) -> bool {
+pub(crate) fn within(inner: [f32; 4], outer: [f32; 4]) -> bool {
     (0..2).all(|i| {
         inner[i] >= outer[i] - 1.0 && inner[i] + inner[i + 2] <= outer[i] + outer[i + 2] + 1.0
     })
@@ -110,7 +110,7 @@ fn the_cards_fill_the_list_and_keep_apart() {
 }
 
 /// An atlas whose region for letters and pictures is as large as the game's.
-fn atlas() -> HudAtlas {
+pub(crate) fn atlas() -> HudAtlas {
     let mut atlas = HudAtlas::boot();
     (atlas.width, atlas.height) = (2048, 2048);
     atlas.sprites.insert(
@@ -127,7 +127,7 @@ fn atlas() -> HudAtlas {
     atlas
 }
 
-fn batch(pixels: [u32; 2]) -> HudBatch {
+pub(crate) fn batch(pixels: [u32; 2]) -> HudBatch {
     HudBatch::new(
         pixels,
         GuiScale {
@@ -302,7 +302,7 @@ fn every_category_can_be_reached() {
 }
 
 /// What `batch` looks like, `pixels` large: only what this screen draws, squares of the atlas.
-fn painted(batch: &HudBatch, atlas: &HudAtlas, [w, h]: [u32; 2]) -> Vec<u8> {
+pub(crate) fn painted(batch: &HudBatch, atlas: &HudAtlas, [w, h]: [u32; 2]) -> Vec<u8> {
     let (atlas_w, atlas_h) = (atlas.width as usize, atlas.height as usize);
     let mut texels = vec![0u8; atlas_w * atlas_h * 4];
     // Under the letters: the white square flat colours are taken from.
