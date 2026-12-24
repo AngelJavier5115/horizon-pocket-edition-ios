@@ -26,6 +26,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "android
 import native_mod_adapt as adapt  # noqa: E402
 
 ANDROID = '#[cfg(target_os = "android")]'
+IOS_TRUE = '#[cfg(any(target_os = "android", target_os = "ios"))]'
 TARGET = re.compile(r'^\s*target\s*=\s*"([^"]*)"', re.M)
 
 
@@ -62,6 +63,13 @@ def without_android(text: str) -> tuple[str, int]:
     lines = text.split("\n")
     out, gone, i = [], 0, 0
     while i < len(lines):
+        # This build targets iOS: keep phone-specific code, but remove the cfg wrapper
+        # so horizon-mixins can parse the target function body.
+        if lines[i].strip() == IOS_TRUE and i + 1 < len(lines) and statement(lines[i + 1]):
+            gone += 1
+            out.append(lines[i + 1])
+            i += 2
+            continue
         if lines[i].strip() == ANDROID and i + 1 < len(lines) and statement(lines[i + 1]):
             gone += 1
             i += 2
@@ -74,6 +82,19 @@ def without_android(text: str) -> tuple[str, int]:
         out.append(lines[i])
         i += 1
     return "\n".join(out), gone
+
+
+def without_draw_extras_closure(text: str) -> str:
+    """Inline the one local closure in draw_extras; horizon-mixins cannot parse its body."""
+    closure = "        let visible = |corner| !(self.debug && corner == Corner::TopLeft);\n"
+    call = "            && visible(map_corner)\n"
+    if closure not in text and call not in text:
+        return text
+    if text.count(closure) != 1 or text.count(call) != 1:
+        raise SystemExit("native_stage_cfg: draw_extras visibility closure changed; refusing an unsafe rewrite")
+    return text.replace(closure, "", 1).replace(
+        call, "            && !(self.debug && map_corner == Corner::TopLeft)\n", 1
+    )
 
 
 def targeted_files(source: pathlib.Path, mods: pathlib.Path) -> list[str]:
@@ -92,6 +113,8 @@ def self_test() -> None:
         "impl Game<'_> {",
         "    fn draw(&mut self) {",
         "        self.a();",
+        '        #[cfg(any(target_os = "android", target_os = "ios"))]',
+        "        self.mobile_options_open();",
         '        #[cfg(target_os = "android")]',
         "        self.wardrobe(batch);",
         '        #[cfg(target_os = "android")]',
@@ -113,12 +136,22 @@ def self_test() -> None:
         "}",
     ])
     new, gone = without_android(text)
-    assert gone == 2, gone
-    assert "wardrobe" not in new and "self.a();\n        #[cfg" in new
+    assert gone == 3, gone
+    assert "self.mobile_options_open();" in new and "wardrobe" not in new and "self.a();\n        #[cfg" in new
     assert "self.f(cape)" not in new and "        self.d();\n        self.g(cape);" in new
     # A block, another condition and an item keep their attribute.
     assert new.count(ANDROID) == 2 and "self.d();" in new and "fn only" in new
     assert without_android(new) == (new, 0)
+    closure_fixture = (
+        "fn draw_extras(&mut self) {\n"
+        "        let visible = |corner| !(self.debug && corner == Corner::TopLeft);\n"
+        "        if visible(map_corner) {\n"
+        "            self.draw();\n"
+        "        }\n"
+        "}\n"
+    )
+    flattened = without_draw_extras_closure(closure_fixture)
+    assert "|corner|" not in flattened and "&& !(self.debug && map_corner == Corner::TopLeft)" in flattened
     print("native_stage_cfg: ok")
 
 
@@ -130,10 +163,16 @@ def main() -> None:
     source, mods = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
     for rel in targeted_files(source, mods):
         path = source / rel
-        new, gone = without_android(path.read_text(encoding="utf-8"))
-        if gone:
+        original = path.read_text(encoding="utf-8")
+        new, gone = without_android(original)
+        if rel.endswith("/game/interface/extras.rs"):
+            new = without_draw_extras_closure(new)
+        if new != original:
             path.write_text(new, encoding="utf-8")
+        if gone:
             print(f"native_stage_cfg: {rel}: {gone} Android-only statement(s) left out of this build's copy")
+        if rel.endswith("/game/interface/extras.rs") and new != original:
+            print("native_stage_cfg: inlined draw_extras visibility condition for mixin parsing")
 
 
 if __name__ == "__main__":

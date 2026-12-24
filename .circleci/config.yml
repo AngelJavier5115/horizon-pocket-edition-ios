@@ -1,0 +1,230 @@
+version: 2.1
+
+jobs:
+  build-jk-voice-chat-ipa:
+    macos:
+      xcode: "27.1.0"
+    resource_class: m4pro.medium
+    working_directory: ~/project
+    environment:
+      IOS_TARGET: aarch64-apple-ios
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+      HORIZON_TELEMETRY_URL: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - checkout
+      - run:
+          name: Configure build tools
+          command: |
+            echo 'export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"' >> "$BASH_ENV"
+            echo 'export CARGO_HOME="$HOME/.cargo"' >> "$BASH_ENV"
+            source "$BASH_ENV"
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            python3 --version
+            if ! command -v rustup >/dev/null 2>&1; then
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            fi
+      - restore_cache:
+          keys:
+            - cargo-jk-ios-v1-{{ arch }}-{{ checksum "Cargo.lock" }}
+            - cargo-jk-ios-v1-{{ arch }}-
+      - run:
+          name: Install pinned Rust toolchain and iOS target
+          command: |
+            source "$BASH_ENV"
+            bash tools/ci/rustup_install.sh --profile minimal --component clippy --target "$IOS_TARGET"
+            rustc --version
+            cargo --version
+      - run:
+          name: Prepare JK Voice Chat 1.0.3 mixins
+          command: |
+            source "$BASH_ENV"
+            python3 tools/prepare_jk_voice_chat.py --bundle-only
+      - run:
+          name: Apply native mixins to Horizon PE
+          command: |
+            source "$BASH_ENV"
+            bash packaging/ios/native_stage.sh "$PWD" "$PWD/native-mods/voice_chat/mixins"
+      - run:
+          name: Vendor JK engine, Opus, CPAL and register runtime package
+          command: |
+            source "$BASH_ENV"
+            python3 tools/prepare_jk_voice_chat.py --finish
+            generated_audio="crates/horizon-client/src/game/network/remote/voicechat_audio.rs"
+            test -f "$generated_audio" || { echo "JK Voice Chat CPAL backend was not generated"; exit 1; }
+            grep -q 'request_microphone_permission()' "$generated_audio" || {
+              echo "Microphone permission request is missing from the generated CPAL backend"
+              exit 1
+            }
+            grep -q 'activate_microphone_session()' "$generated_audio" || {
+              echo "PlayAndRecord reactivation is missing before CPAL microphone enumeration"
+              exit 1
+            }
+            grep -q 'no usable microphone format; configs=' "$generated_audio" || {
+              echo "Detailed CoreAudio microphone diagnostics are missing"
+              exit 1
+            }
+            grep -q 'fn request_microphone_permission()' crates/horizon-gamecontroller/src/audio_session.rs || {
+              echo "iOS AVAudioSession microphone permission bridge is missing"
+              exit 1
+            }
+            grep -q 'fn microphone_diagnostics()' crates/horizon-gamecontroller/src/audio_session.rs || {
+              echo "Live AVAudioSession diagnostics are missing"
+              exit 1
+            }
+            grep -q 'iOS-session=' "$generated_audio" || {
+              echo "Generated CPAL backend does not include the live iOS session snapshot"
+              exit 1
+            }
+      - run:
+          name: Compile Horizon PE and JK Voice Chat for iOS
+          no_output_timeout: 30m
+          command: |
+            source "$BASH_ENV"
+            export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS:-} -C link-arg=-miphoneos-version-min=16.0"
+            export CFLAGS_aarch64_apple_ios="-miphoneos-version-min=16.0 ${CFLAGS_aarch64_apple_ios:-}"
+            export HORIZON_IOS_PUBLIC=1
+            export HORIZON_IOS_BUILD_COMMIT="$CIRCLE_SHA1"
+            cargo build --release --keep-going --target "$IOS_TARGET" -p horizon-ios-game
+      - run:
+          name: Install Java 25 and XcodeGen
+          command: |
+            source "$BASH_ENV"
+            if ! /usr/libexec/java_home -v 25 >/dev/null 2>&1; then
+              brew install --cask temurin@25
+            fi
+            echo 'export JAVA_HOME="$(/usr/libexec/java_home -v 25)"' >> "$BASH_ENV"
+            command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - run:
+          name: Prepare official Minecraft resources and iOS assets
+          no_output_timeout: 20m
+          command: |
+            source "$BASH_ENV"
+            mkdir -p .local/ios-cache/minecraft
+            image="$TMPDIR/horizon-pe-prep.sparseimage"
+            hdiutil create -size 16g -fs 'Case-sensitive APFS' -volname HorizonPEPrep -type SPARSE "$image" >/dev/null
+            hdiutil attach "$image" >/dev/null
+            cleanup() {
+              hdiutil detach /Volumes/HorizonPEPrep >/dev/null 2>&1 || true
+              rm -f "$image"
+            }
+            trap cleanup EXIT
+            python3 tools/ios_prepare.py --java-home "$JAVA_HOME" --minecraft .local/ios-cache/minecraft --work /Volumes/HorizonPEPrep/work
+            cleanup
+            trap - EXIT
+      - run:
+          name: Bundle and validate unsigned Horizon PE app
+          no_output_timeout: 30m
+          command: |
+            source "$BASH_ENV"
+            rm -rf build-ios
+            (cd packaging/ios && xcodegen generate)
+            HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonPE.xcodeproj \
+              -target HorizonPE -configuration Release -sdk iphoneos -arch arm64 \
+              IPHONEOS_DEPLOYMENT_TARGET=16.0 \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO \
+              DEBUG_INFORMATION_FORMAT=dwarf \
+              CURRENT_PROJECT_VERSION="$CIRCLE_BUILD_NUM" \
+              CONFIGURATION_BUILD_DIR="$PWD/build-ios" \
+              build > xcode-build.log 2>&1 || { tail -120 xcode-build.log; exit 1; }
+
+            app="$PWD/build-ios/HorizonPE.app"
+            test -d "$app" || { echo "HorizonPE.app was not produced"; exit 1; }
+            python3 - "$app/Info.plist" \<<'PY'
+            import plistlib, sys
+            with open(sys.argv[1], "rb") as source:
+                info = plistlib.load(source)
+            description = info.get("NSMicrophoneUsageDescription")
+            capabilities = info.get("UIRequiredDeviceCapabilities", [])
+            if not isinstance(description, str) or not description.strip():
+                raise SystemExit("Built Info.plist is missing NSMicrophoneUsageDescription")
+            if "microphone" not in capabilities:
+                raise SystemExit("Built Info.plist is missing microphone in UIRequiredDeviceCapabilities")
+            print("Validated microphone purpose string and hardware capability in built Info.plist.")
+            PY
+            test -f "$app/horizon-native-mods/voice_chat/horizon-mod.toml" || {
+              echo "JK Voice Chat 1.0.3 runtime package was not bundled"
+              exit 1
+            }
+            for asset in engine-data.zip lowbudget.zip StarlingVisuals.zip; do
+              test -f "$app/assets/$asset" || { echo "Missing app asset: $asset"; exit 1; }
+            done
+            cmp -s "$app/HorizonPE" "target/$IOS_TARGET/release/horizon-ios-game" || {
+              echo "The app bundle does not contain the Rust game binary"
+              exit 1
+            }
+
+            rm -rf game
+            mkdir -p game/Payload
+            cp -a "$app" game/Payload/
+            (cd game && zip -qry ../HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa Payload)
+
+            python3 - \<<'PY'
+            import zipfile
+            path = 'HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa'
+            with zipfile.ZipFile(path) as ipa:
+                names = ipa.namelist()
+            def is_game_file(name):
+                if name.endswith(('.jar', 'asset-index.json')):
+                    return True
+                if name.startswith('Payload/HorizonPE.app/horizon-native-mods/'):
+                    return False
+                return name.endswith('.ogg') or '/minecraft/' in name
+            bad = [name for name in names if is_game_file(name)]
+            if bad:
+                raise SystemExit(f'IPA contains Mojang game files: {bad[:5]}')
+            required = [
+                'Payload/HorizonPE.app/Info.plist',
+                'Payload/HorizonPE.app/horizon-native-mods/voice_chat/horizon-mod.toml',
+            ]
+            missing = [name for name in required if name not in names]
+            if missing:
+                raise SystemExit(f'IPA is missing expected app files: {missing}')
+            print(f'Validated {len(names)} IPA entries; JK Voice Chat 1.0.3 is bundled and no Mojang game files were found.')
+            PY
+
+            python3 - \<<'PY'
+            from pathlib import Path
+            import zipfile
+            ipa = Path('HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa')
+            archive = Path('HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.zip')
+            with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_STORED) as outer:
+                outer.write(ipa, arcname=ipa.name)
+            with zipfile.ZipFile(archive) as outer:
+                if outer.testzip() is not None or outer.namelist() != [ipa.name]:
+                    raise SystemExit('Outer ZIP is corrupt or contains unexpected files')
+                with zipfile.ZipFile(outer.open(ipa.name)) as inner:
+                    inner_names = inner.namelist()
+                    if 'Payload/HorizonPE.app/Info.plist' not in inner_names:
+                        raise SystemExit('The IPA inside the ZIP is invalid')
+                    if 'Payload/HorizonPE.app/horizon-native-mods/voice_chat/horizon-mod.toml' not in inner_names:
+                        raise SystemExit('The IPA inside the ZIP does not contain JK Voice Chat')
+            print(f'Validated outer ZIP with one IPA: {archive} ({archive.stat().st_size} bytes)')
+            PY
+      - save_cache:
+          key: cargo-jk-ios-v1-{{ arch }}-{{ checksum "Cargo.lock" }}
+          paths:
+            - ~/.cargo/registry
+            - ~/.cargo/git
+            - ~/.cache/starling-native
+      - store_artifacts:
+          path: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa
+          destination: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.ipa
+      - store_artifacts:
+          path: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.zip
+          destination: HorizonPE-1.1.5-JK-Voice-Chat-1.0.3.zip
+      - store_artifacts:
+          path: xcode-build.log
+          destination: xcode-build.log
+
+workflows:
+  jk-voice-chat-ipa:
+    jobs:
+      - build-jk-voice-chat-ipa:
+          filters:
+            branches:
+              only: jk-voice-chat-ipa

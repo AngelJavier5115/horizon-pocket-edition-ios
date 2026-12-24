@@ -65,7 +65,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 MODS_DIR = "native-mods-build"
@@ -313,6 +313,7 @@ def plan(files: dict[str, bytes]) -> dict:
         raise Refused(f"{mod_id}: a procedural macro is no mod")
     api_name = None
     dependencies = []
+    local_members = []
     for name, spec in cargo.get("dependencies", {}).items():
         package = spec.get("package", name) if isinstance(spec, dict) else name
         if package == API:
@@ -320,6 +321,42 @@ def plan(files: dict[str, bytes]) -> dict:
             dependencies.append((name, None))
         elif isinstance(spec, str):
             dependencies.append((name, {"version": spec}))
+        elif isinstance(spec, dict) and "path" in spec:
+            raw_path = spec.get("path")
+            if (not isinstance(raw_path, str) or not raw_path or "\\" in raw_path
+                    or ":" in raw_path or raw_path.startswith("/")):
+                raise Refused(f"{mod_id}: its local dependency {name} has an unsafe path")
+            local_path = PurePosixPath(raw_path)
+            if any(part in ("", ".", "..") for part in local_path.parts):
+                raise Refused(f"{mod_id}: its local dependency {name} has an unsafe path")
+            normalized = local_path.as_posix()
+            nested_manifest = f"{normalized}/Cargo.toml"
+            nested_source = f"{normalized}/src/lib.rs"
+            if nested_manifest not in files or nested_source not in files:
+                raise Refused(f"{mod_id}: its local dependency {name} is not complete inside the mod package")
+            try:
+                nested = tomllib.loads(files[nested_manifest].decode("utf-8"))
+            except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+                raise Refused(f"{mod_id}: its local dependency {name} has an unreadable Cargo.toml ({error})")
+            nested_package = nested.get("package")
+            if not isinstance(nested_package, dict) or not isinstance(nested_package.get("name"), str):
+                raise Refused(f"{mod_id}: its local dependency {name} has no package name")
+            if "build.rs" in files or f"{normalized}/build.rs" in files or nested_package.get("build"):
+                raise Refused(f"{mod_id}: its local dependency {name} has a build script")
+            if any(section in nested for section in ("build-dependencies", "target", "patch", "replace", "workspace")):
+                raise Refused(f"{mod_id}: its local dependency {name} uses unsupported Cargo sections")
+            nested_lib = nested.get("lib", {})
+            if isinstance(nested_lib, dict) and nested_lib.get("proc-macro"):
+                raise Refused(f"{mod_id}: its local dependency {name} is a procedural macro")
+            for nested_name, nested_spec in nested.get("dependencies", {}).items():
+                if isinstance(nested_spec, dict) and any(
+                    key in nested_spec for key in ("path", "git", "registry", "registry-index")
+                ):
+                    raise Refused(
+                        f"{mod_id}: local dependency {name} has an external/local dependency {nested_name}"
+                    )
+            local_members.append(normalized)
+            dependencies.append((name, spec))
         elif any(key in spec for key in ("path", "git", "registry", "registry-index")):
             raise Refused(f"{mod_id}: its dependency {name} is not a registry crate")
         else:
@@ -336,6 +373,7 @@ def plan(files: dict[str, bytes]) -> dict:
         "hooks": hooks_path(files, mod_id),
         "api": API_LIB if api_name == API else api_name.replace("-", "_"),
         "dependencies": dependencies,
+        "local_members": local_members,
         "edition": str(cargo.get("package", {}).get("edition", "2024")),
         "features": cargo.get("features", {}),
     }
@@ -448,17 +486,20 @@ def unpack(folder: Path, mod_id: str, files: dict[str, bytes], p: dict) -> None:
         lib.write(ENTRY.format(api=p["api"], id=mod_id, hooks=p["hooks"]))
 
 
-def workspace_member(root: Path = ROOT) -> None:
-    """The mods' folder joins the workspace."""
+def workspace_member(root: Path = ROOT, extra_members: list[str] | None = None) -> None:
+    """The mods' folder and any safe nested local crates join the workspace."""
     manifest = root / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
-    line = f'"{MODS_DIR}/*"'
-    if line in text:
+    required = [f'"{MODS_DIR}/*"']
+    required.extend(f'"{member}"' for member in (extra_members or []))
+    missing = [line for line in dict.fromkeys(required) if line not in text]
+    if not missing:
         return
     head = "members = [\n"
     if text.count(head) != 1:
         sys.exit("ios_native_sdk: Cargo.toml has no single `members = [` to add the mods' folder to")
-    manifest.write_text(text.replace(head, f"{head}    {line},\n", 1), encoding="utf-8")
+    additions = "".join(f"    {line},\n" for line in missing)
+    manifest.write_text(text.replace(head, f"{head}{additions}", 1), encoding="utf-8")
 
 
 def first_errors(output: str) -> list[str]:
@@ -519,7 +560,8 @@ def try_version(root: Path, mod_id: str, entry: dict, get, build, logs: Path | N
     except Exception as error:  # A package that does not read is a mod no build takes.
         row["refused"] = f"its package does not read: {error}"
         return row
-    workspace_member(root)
+    extra = [f"{MODS_DIR}/{mod_id}/{member}" for member in p.get("local_members", [])]
+    workspace_member(root, extra)
     built, errors = build(f"hmod-{mod_id}", logs / f"{mod_id}@{version}.log" if logs else None)
     if built:
         row["built"] = True
@@ -981,7 +1023,12 @@ def add(index: Path, out: Path, wanted: list[str]) -> None:
         unpack(folder, mod_id, files, p)
         plans.append(p)
 
-    workspace_member()
+    extra = [
+        f"{MODS_DIR}/{p['id']}/{member}"
+        for p in plans
+        for member in p.get("local_members", [])
+    ]
+    workspace_member(extra_members=extra)
     manifest = GAME / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
     head = "[target.'cfg(target_os = \"ios\")'.dependencies]\n"
@@ -1022,6 +1069,33 @@ def self_test() -> None:
     p = plan(package(manifest, cargo))
     assert (p["id"], p["version"], p["side"], p["hooks"], p["api"]) == (
         "zoom", "1.2.0", "Client", "crate::hooks", "mod_api"), p
+
+    # A self-contained Rust crate inside a native mod is a safe local dependency (Earshot's core).
+    core_cargo = ('[package]\nname = "earshot-core"\nversion = "2.1.6"\nedition = "2024"\n'
+                  '[dependencies]\nserde_json = "1"\n')
+    local_files = package(
+        manifest,
+        cargo + 'earshot-core = { path = "src/core" }\n',
+        more={"src/core/Cargo.toml": core_cargo.encode(),
+              "src/core/src/lib.rs": b"pub fn ready() {}\n"},
+    )
+    local_plan = plan(local_files)
+    assert local_plan["local_members"] == ["src/core"], local_plan
+    assert 'earshot-core = { path = "src/core" }' in package_manifest(local_plan)
+    try:
+        plan(package(manifest, cargo + 'outside = { path = "../outside" }\n'))
+    except Refused as why:
+        assert "unsafe path" in str(why), why
+    else:
+        raise AssertionError("a local dependency escaped the mod package")
+
+    with tempfile.TemporaryDirectory() as folder:
+        workspace = Path(folder)
+        (workspace / "Cargo.toml").write_text('[workspace]\nmembers = [\n    "crates/a",\n]\n', encoding="utf-8")
+        workspace_member(workspace, ["native-mods-build/earshot/src/core"])
+        members_text = (workspace / "Cargo.toml").read_text(encoding="utf-8")
+        assert '"native-mods-build/*"' in members_text and '"native-mods-build/earshot/src/core"' in members_text
+
     made = package_manifest(p)
     assert 'name = "hmod-zoom"' in made and 'name = "hmod_zoom"' in made, made
     assert 'serde = { version = "1" }' in made, made

@@ -239,6 +239,7 @@
 	<array>
 		<string>arm64</string>
 		<string>metal</string>
+		<string>microphone</string>
 	</array>
 	<key>UIRequiresFullScreen</key>
 	<true/>
