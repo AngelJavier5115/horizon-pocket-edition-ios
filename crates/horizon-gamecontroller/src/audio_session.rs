@@ -12,7 +12,7 @@
 //!
 //! Elsewhere this answers "nothing": only an iPhone has a session to set.
 
-/// Prepares iOS for Earshot's voice chat: microphone input and game audio, while
+/// Prepares iOS for JK Voice Chat: microphone input and game audio, while
 /// letting other apps' audio continue. Call before the game opens its own sound.
 /// PlayAndRecord follows the iPhone's Silent switch: voice chat remains audible.
 #[track_caller]
