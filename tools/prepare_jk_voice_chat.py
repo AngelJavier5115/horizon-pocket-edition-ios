@@ -134,6 +134,7 @@ def main() -> None:
         "static SOUND_CARD: AtomicBool = AtomicBool::new(true);\n"
         "static NOISE_SUPPRESSION: AtomicBool = AtomicBool::new(true);\n"
         "static NOISE_SUPPRESSION_ACTIVE: AtomicBool = AtomicBool::new(false);\n"
+        "static NOISE_SUPPRESSION_VOICE_MODE: AtomicBool = AtomicBool::new(false);\n"
         "static NOISE_SUPPRESSION_GENERATION: AtomicU64 = AtomicU64::new(0);\n\n"
         "pub fn noise_suppression_enabled() -> bool {\n"
         "    NOISE_SUPPRESSION.load(Ordering::Relaxed)\n"
@@ -141,10 +142,15 @@ def main() -> None:
         "pub fn noise_suppression_active() -> bool {\n"
         "    NOISE_SUPPRESSION_ACTIVE.load(Ordering::Acquire)\n"
         "}\n\n"
+        "pub fn noise_suppression_voice_mode() -> bool {\n"
+        "    NOISE_SUPPRESSION_VOICE_MODE.load(Ordering::Acquire)\n"
+        "}\n\n"
         "pub fn noise_suppression_generation() -> u64 {\n"
         "    NOISE_SUPPRESSION_GENERATION.load(Ordering::Acquire)\n"
         "}\n\n"
         "fn update_noise_suppression_activity(controls: &Controls) {\n"
+        "    let voice_mode = matches!(controls.mode, Mode::Voice);\n"
+        "    let mode_changed = NOISE_SUPPRESSION_VOICE_MODE.swap(voice_mode, Ordering::AcqRel) != voice_mode;\n"
         "    let active = NOISE_SUPPRESSION.load(Ordering::Relaxed)\n"
         "        && !controls.muted\n"
         "        && !controls.disabled\n"
@@ -152,7 +158,8 @@ def main() -> None:
         "            Mode::PushToTalk => controls.ptt || controls.whisper,\n"
         "            Mode::Voice => true,\n"
         "        };\n"
-        "    if NOISE_SUPPRESSION_ACTIVE.swap(active, Ordering::AcqRel) != active {\n"
+        "    let active_changed = NOISE_SUPPRESSION_ACTIVE.swap(active, Ordering::AcqRel) != active;\n"
+        "    if mode_changed || active_changed {\n"
         "        NOISE_SUPPRESSION_GENERATION.fetch_add(1, Ordering::Release);\n"
         "    }\n"
         "}\n",
@@ -190,7 +197,7 @@ def main() -> None:
     replace_once(
         engine_file,
         "    Tick, key, load, mic_queue, mixer, payload, reload, set_language, settings_buttons,\n",
-        "    Tick, key, load, mic_queue, mixer, noise_suppression_active, noise_suppression_enabled, noise_suppression_generation, payload, reload, set_language, settings_buttons,\n",
+        "    Tick, key, load, mic_queue, mixer, noise_suppression_active, noise_suppression_enabled, noise_suppression_generation, noise_suppression_voice_mode, payload, reload, set_language, settings_buttons,\n",
     )
 
     ui_mod = voice / "engine/ui/mod.rs"
@@ -371,8 +378,21 @@ def main() -> None:
         "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {",
         "fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(InputStream, String), String> {",
     )
+    open_streams_signature = ") -> (Option<Stream>, Option<Stream>, Devices) {"
+    if audio_text.count(open_streams_signature) != 1:
+        raise SystemExit("upstream open_streams signature changed; refusing an unsafe InputStream type rewrite")
+    audio_text = audio_text.replace(
+        open_streams_signature,
+        ") -> (Option<InputStream>, Option<Stream>, Devices) {",
+        1,
+    )
     worker_source = r"""
 const RNNOISE_QUEUE_CAPACITY: usize = 4_800;
+const RNNOISE_VOICE_VAD_THRESHOLD: f32 = 0.50;
+const RNNOISE_VOICE_HANGOVER_FRAMES: u8 = 8;
+const RNNOISE_VOICE_ENERGY_FLOOR: f32 = 0.0005;
+const RNNOISE_SILENCE_FRAME: [f32; DenoiseState::FRAME_SIZE] =
+    [0.0; DenoiseState::FRAME_SIZE];
 
 struct RnNoiseWorker {
     stop: Arc<AtomicBool>,
@@ -417,8 +437,14 @@ struct RnNoiseProcessor {
     state: Box<DenoiseState<'static>>,
     input: [f32; DenoiseState::FRAME_SIZE],
     output: [f32; DenoiseState::FRAME_SIZE],
+    pending: [f32; DenoiseState::FRAME_SIZE],
     filled: usize,
     first: bool,
+    has_pending: bool,
+    voice_was_active: bool,
+    voice_hold_frames: u8,
+    quiet_frames: u16,
+    quiet_state_reset: bool,
 }
 
 impl RnNoiseProcessor {
@@ -427,8 +453,14 @@ impl RnNoiseProcessor {
             state: DenoiseState::new(),
             input: [0.0; DenoiseState::FRAME_SIZE],
             output: [0.0; DenoiseState::FRAME_SIZE],
+            pending: [0.0; DenoiseState::FRAME_SIZE],
             filled: 0,
             first: true,
+            has_pending: false,
+            voice_was_active: false,
+            voice_hold_frames: 0,
+            quiet_frames: 0,
+            quiet_state_reset: false,
         }
     }
 
@@ -436,14 +468,48 @@ impl RnNoiseProcessor {
         self.state = DenoiseState::new();
         self.filled = 0;
         self.first = true;
+        self.pending.fill(0.0);
+        self.has_pending = false;
+        self.voice_was_active = false;
+        self.voice_hold_frames = 0;
+        self.quiet_frames = 0;
+        self.quiet_state_reset = false;
     }
 
-    fn push_sample(&mut self, sample: f32, mic: &MicQueue) {
+    fn push_sample(&mut self, sample: f32, mic: &MicQueue, voice_mode: bool) {
         self.input[self.filled] = sample.clamp(-1.0, 1.0) * 32767.0;
         self.filled += 1;
-        if self.filled == DenoiseState::FRAME_SIZE {
-            self.state.process_frame(&mut self.output, &self.input);
-            // Preserve the first frame after activation to avoid a startup transient.
+        if self.filled != DenoiseState::FRAME_SIZE {
+            return;
+        }
+
+        // In Voice Activation, skip inference for near-digital silence. The low
+        // floor is intentionally conservative so quiet speech is not discarded.
+        let rms = (self.input.iter().map(|sample| {
+            let normalized = *sample / 32767.0;
+            normalized * normalized
+        }).sum::<f32>() / DenoiseState::FRAME_SIZE as f32).sqrt();
+        let below_energy_floor = voice_mode && rms < RNNOISE_VOICE_ENERGY_FLOOR;
+
+        let speech_active = if below_energy_floor {
+            self.output.fill(0.0);
+            self.quiet_frames = self.quiet_frames.saturating_add(1);
+            self.voice_hold_frames = self.voice_hold_frames.saturating_sub(1);
+
+            // Reinitialize temporal state after a full second of quiet, so a
+            // new phrase does not inherit stale features from old audio.
+            if self.quiet_frames >= 100 && !self.quiet_state_reset {
+                self.state = DenoiseState::new();
+                self.first = true;
+                self.quiet_state_reset = true;
+            }
+            self.voice_hold_frames > 0
+        } else {
+            self.quiet_frames = 0;
+            self.quiet_state_reset = false;
+
+            let vad_probability = self.state.process_frame(&mut self.output, &self.input);
+            // Preserve the established first-frame behavior to avoid a startup transient.
             if self.first {
                 for (out, input) in self.output.iter_mut().zip(self.input.iter()) {
                     *out = *input / 32768.0;
@@ -454,9 +520,42 @@ impl RnNoiseProcessor {
                     *sample /= 32768.0;
                 }
             }
+
+            if voice_mode {
+                if vad_probability >= RNNOISE_VOICE_VAD_THRESHOLD {
+                    self.voice_hold_frames = RNNOISE_VOICE_HANGOVER_FRAMES;
+                } else {
+                    self.voice_hold_frames = self.voice_hold_frames.saturating_sub(1);
+                }
+                vad_probability >= RNNOISE_VOICE_VAD_THRESHOLD || self.voice_hold_frames > 0
+            } else {
+                true
+            }
+        };
+
+        if voice_mode {
+            if speech_active {
+                // One-frame pre-roll protects the first consonant while VAD
+                // confirms a new phrase.
+                if !self.voice_was_active && self.has_pending {
+                    mic.push(&self.pending);
+                }
+                mic.push(&self.output);
+            } else {
+                // Keep the level meter and voice hangover advancing, but do not
+                // let non-speech ambience open Voice Activation.
+                mic.push(&RNNOISE_SILENCE_FRAME);
+            }
+            self.voice_was_active = speech_active;
+        } else {
+            // Push-to-Talk remains unaffected by speech classification.
             mic.push(&self.output);
-            self.filled = 0;
+            self.voice_was_active = false;
         }
+
+        self.pending.copy_from_slice(&self.output);
+        self.has_pending = true;
+        self.filled = 0;
     }
 }
 
@@ -483,21 +582,24 @@ fn start_rnnoise_worker(
 
                 if !crate::voice_chat::engine::noise_suppression_active() {
                     while consumer.pop().is_ok() {}
-                    std::thread::park();
+                    std::thread::park_timeout(Duration::from_millis(100));
                     continue;
                 }
 
+                let voice_mode =
+                    crate::voice_chat::engine::noise_suppression_voice_mode();
                 let mut consumed = false;
                 while let Ok(sample) = consumer.pop() {
                     if !crate::voice_chat::engine::noise_suppression_active() {
                         break;
                     }
-                    processor.push_sample(sample, &mic);
+                    processor.push_sample(sample, &mic, voice_mode);
                     consumed = true;
                 }
                 if !consumed {
                     // The capture callback unparks this worker after queuing samples.
-                    std::thread::park();
+                    // A timeout is a low-cost fallback if a wake is ever missed.
+                    std::thread::park_timeout(Duration::from_millis(100));
                 }
             }
         })
@@ -610,7 +712,12 @@ fn start_rnnoise_worker(
         "RingBuffer::<f32>::new",
         "noise_suppression_active()",
         "noise_suppression_enabled()",
-        "processor.push_sample(sample, &mic)",
+        "noise_suppression_voice_mode()",
+        "processor.push_sample(sample, &mic, voice_mode)",
+        "RNNOISE_VOICE_VAD_THRESHOLD",
+        "RNNOISE_VOICE_ENERGY_FLOOR",
+        "park_timeout(Duration::from_millis(100))",
+        ") -> (Option<InputStream>, Option<Stream>, Devices) {",
     )
     missing_worker_fragments = [
         fragment for fragment in required_worker_fragments if fragment not in audio_text

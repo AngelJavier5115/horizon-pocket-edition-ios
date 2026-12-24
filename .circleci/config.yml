@@ -93,6 +93,10 @@ jobs:
               echo "RNNoise worker thread is not present"
               exit 1
             }
+            grep -Fq ') -> (Option<InputStream>, Option<Stream>, Devices) {' "$generated_audio" || {
+              echo "open_streams still has the wrong input stream wrapper type"
+              exit 1
+            }
             grep -q 'RingBuffer::<f32>::new' "$generated_audio" || {
               echo "Realtime-safe RNNoise queue is missing"
               exit 1
@@ -103,6 +107,22 @@ jobs:
             }
             grep -q 'crate::voice_chat::engine::noise_suppression_active()' "$generated_audio" || {
               echo "Mode-aware RNNoise activity gate is missing"
+              exit 1
+            }
+            grep -q 'noise_suppression_voice_mode()' "$generated_audio" || {
+              echo "Voice Activation mode is not connected to RNNoise VAD gating"
+              exit 1
+            }
+            grep -q 'RNNOISE_VOICE_VAD_THRESHOLD' "$generated_audio" || {
+              echo "RNNoise speech-probability gate is missing"
+              exit 1
+            }
+            grep -q 'RNNOISE_VOICE_ENERGY_FLOOR' "$generated_audio" || {
+              echo "Low-energy CPU gate is missing"
+              exit 1
+            }
+            grep -q 'park_timeout(Duration::from_millis(100))' "$generated_audio" || {
+              echo "RNNoise worker timeout fallback is missing"
               exit 1
             }
             grep -q 'noise_suppression_generation()' "$generated_audio" || {
