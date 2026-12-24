@@ -6,7 +6,7 @@
 //! Nobody is to miss it by accident: the card takes every touch, only a finger that goes down
 //! and comes up on "Got it" closes it, and not in its first moments (a tap meant for the title
 //! screen as it appears). And it can be read again: the title screen has a "What's New" button
-//! above Catalog for as long as this version has notes.
+//! above Catalog for as long as this version has notes (and Updates above it: updates.rs).
 //!
 //! The card is drawn under the update's card and takes its touches after it, so a newer release
 //! is offered first; it steps aside for the catalog and the options.
@@ -467,7 +467,7 @@ impl Game<'_> {
 
     /// The title screen's "What's New" button: right above Catalog, the same size, for as long
     /// as this version has notes. x, y and width in GUI pixels.
-    fn title_whats_new_layout(&self) -> Option<[f32; 3]> {
+    pub(super) fn title_whats_new_layout(&self) -> Option<[f32; 3]> {
         let [x, y, w] = self.title_catalog_layout()?;
         let has_notes = card().notes.is_some();
         has_notes.then_some([x, y - 24.0, w])

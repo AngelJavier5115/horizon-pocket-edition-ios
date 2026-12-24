@@ -75,6 +75,8 @@ jobs:
           # against stops them all.
           python3 tools/ci/mod_builder.py --self-test
           python3 packaging/ios/native_stage_cfg.py --self-test
+          # The update lists SideStore, AltStore, FlareStore and LiveContainer read.
+          python3 tools/ios_sources.py --self-test check
           # The rules that bring a mod's source up to this game (ViaHorizon's among them).
           python3 -m unittest tests.test_native_mod_adapt
 
@@ -191,6 +193,8 @@ jobs:
           bad=0
           cargo test -p horizon-client-render --lib -- frame_gen::guard bleed:: watch:: settings_shell:: shaders_switch what_ios_decides options_ui_graphics || bad=1
           HORIZON_CATALOG_SHOTS="$RUNNER_TEMP/catalog" cargo test -p horizon-client-lib --lib -- universal_anger presets catalog_shelves:: catalog_view:: || bad=1
+          # 1.1.7: the update card, its pages drawn beside the catalog's, and the links it opens.
+          HORIZON_CATALOG_SHOTS="$RUNNER_TEMP/catalog" cargo test -p horizon-client-lib --lib -- store_links:: update_card || bad=1
           exit $bad
       # The catalog's screen as each iPhone and iPad shows it, to look at.
       - uses: actions/upload-artifact@v4

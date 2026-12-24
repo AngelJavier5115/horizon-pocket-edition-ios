@@ -812,4 +812,4 @@ pub fn draw_thumb(ui: &mut Ui<'_>, view: [f32; 4], content: f32, scrolled: f32) 
 
 #[cfg(test)]
 #[path = "catalog_view_tests.rs"]
-mod tests;
+pub(crate) mod tests;

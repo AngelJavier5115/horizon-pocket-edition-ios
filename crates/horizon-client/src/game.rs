@@ -1755,7 +1755,7 @@ struct Game<'a> {
     files_offer: files_offer::FilesOffer,
     /// The mods' keys a touch button or a controller holds (game/mod_keys.rs).
     mod_keys: mod_keys::ModKeys,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "android")]
     update_offer: update_offer::UpdateOffer,
     #[cfg(target_os = "android")]
     native_builds: native_builds::NativeBuilds,
@@ -4924,13 +4924,13 @@ impl Game<'_> {
         self.draw_native_builds(batch);
     }
     // iOS: the catalog, as on Android, and the prompt of a newer release of this app's edition
-    // (game/update_offer.rs). Its game folder needs no offer (the Files app shows it), and it
+    // (game/pocket/updates.rs). Its game folder needs no offer (the Files app shows it), and it
     // runs no code built elsewhere (no native builds).
     #[cfg(target_os = "ios")]
     fn draw_phone_offers(&mut self, batch: &mut HudBatch) {
         // What this release brought, once; under the offer of a newer one.
         self.draw_whats_new(batch);
-        self.draw_update_offer(batch);
+        self.draw_updates(batch);
         self.draw_catalog(batch);
         // Horizon PE: the virtual mouse's pointer, over them.
         self.draw_pointer_over_cards(batch);
@@ -5061,9 +5061,9 @@ impl Game<'_> {
             self.draw_title_player(&mut batch);
             // Horizon PE: the title's Catalog button, on iOS (own_skin.rs).
             self.draw_title_catalog(&mut batch);
-            // Horizon PE: and the button that shows this release's notes again (whats_new.rs).
+            // Horizon PE: and What's New and Updates above it (whats_new.rs, updates.rs).
             #[cfg(target_os = "ios")]
-            self.draw_title_whats_new(&mut batch);
+            self.draw_title_notes_and_updates(&mut batch);
             self.draw_build_badge(&mut batch);
             // ScreenEvent.Render.Post over the title's own screens: a mod draws
             // over them here (a pack browser over Create New World, say), and the
@@ -11345,7 +11345,7 @@ impl<'a> Game<'a> {
             #[cfg(target_os = "android")]
             files_offer: Default::default(),
             mod_keys: Default::default(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
+            #[cfg(target_os = "android")]
             update_offer: Default::default(),
             #[cfg(any(target_os = "android", target_os = "ios"))]
             native_builds: Default::default(),

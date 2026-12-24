@@ -1,0 +1,87 @@
+{
+  "name": "Horizon PE",
+  "identifier": "dev.horizon.pocketedition.source",
+  "subtitle": "Java Edition worlds and servers on your phone",
+  "description": "New versions of Horizon PE, as they come out.",
+  "iconURL": "https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024@1x.png",
+  "website": "https://github.com/shopifygav222/horizon-pocket-edition-ios",
+  "tintColor": "#8B76F0",
+  "featuredApps": [
+    "dev.horizon.pocketedition"
+  ],
+  "apps": [
+    {
+      "name": "Horizon PE",
+      "bundleIdentifier": "dev.horizon.pocketedition",
+      "developerName": "Horizon PE",
+      "subtitle": "Java Edition worlds and servers on your phone",
+      "localizedDescription": "Horizon Pocket Edition plays Minecraft: Java Edition worlds and servers on iPhone and iPad, with touch controls, mods, shaders and resource packs.\n\nPlay alone, on servers, or with friends by invite code.\n\nIf you built your own mods into the app, update it in the game instead (Options > Mods): the version here does not have them.\n\nNot an official Minecraft product; not approved by or associated with Mojang or Microsoft.",
+      "iconURL": "https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024@1x.png",
+      "tintColor": "#8B76F0",
+      "category": "games",
+      "screenshotURLs": [],
+      "version": "1.1.7",
+      "versionDate": "2026-12-24",
+      "versionDescription": "- Updating is easier. When a new version is out, tap Update on the title screen and pick the app you installed Horizon PE with. SideStore, AltStore and FlareStore open with the update ready, and the game remembers your pick. In LiveContainer, the game copies the link and shows you the three steps.\n- Any other app: tap Download the IPA and install it like the first time.\n- An Updates button on the title screen: look for a new version any time.\n- Horizon PE is a source now. Add it to your sideloading app, and that app shows new versions by itself. In the game, tap Updates, then Add as a source, or add the link yourself.\n- Added your own mods? They are built into your app, so the plain new version doesn't have them. To update and keep them, open Options > Mods and tap Build: it makes the new version with your mods in it.\n- A downloaded update no longer pops up while you play.",
+      "downloadURL": "https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.7/HorizonPE-1.1.7.ipa",
+      "size": 55971900,
+      "versions": [
+        {
+          "version": "1.1.7",
+          "date": "2026-12-24",
+          "localizedDescription": "- Updating is easier. When a new version is out, tap Update on the title screen and pick the app you installed Horizon PE with. SideStore, AltStore and FlareStore open with the update ready, and the game remembers your pick. In LiveContainer, the game copies the link and shows you the three steps.\n- Any other app: tap Download the IPA and install it like the first time.\n- An Updates button on the title screen: look for a new version any time.\n- Horizon PE is a source now. Add it to your sideloading app, and that app shows new versions by itself. In the game, tap Updates, then Add as a source, or add the link yourself.\n- Added your own mods? They are built into your app, so the plain new version doesn't have them. To update and keep them, open Options > Mods and tap Build: it makes the new version with your mods in it.\n- A downloaded update no longer pops up while you play.",
+          "downloadURL": "https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.7/HorizonPE-1.1.7.ipa",
+          "size": 55971900,
+          "sha256": "bb926bf93ea9b2fa9307f78c169265ae6002d5e097669e117b8f43ae8ac32272",
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "1.1.6",
+          "date": "2026-12-23",
+          "localizedDescription": "- The Catalog is rebuilt. Mods are sorted into categories, each with one line that says what it does. The search covers every mod, forgives typos and knows what a mod does: try \"minimap\". Sort by popular, newest or name, and see what you have under Installed.\n- Build now shows at the bottom of the Catalog as soon as you add a mod.\n- Every slider in the settings has a - and a + button.\n- A Shaders switch turns your shader pack off, and the same one back on.\n- Universal Anger works for zombified piglins, wolves, bees, endermen and polar bears, not only iron golems.\n- Create New World: Open Pack Folder opens the right folder, and the game finds the packs you put there.\n- HDR no longer darkens the world behind see-through buttons.\n- Menus, F3 and the performance graph stay clear of the notch and the Dynamic Island.\n- Frame Generation rests while it would only slow the game down, and says so.\n- VSync and Present Mode are gone from the settings: an iPhone does not let an app change them, so the rows did nothing.\n- Control layouts made by other tools load, or say why they can't.\n- A mod too new for this app no longer stops your build. It could happen with a mod installed before 1.1.5. The Mods page names it, and the Catalog installs the version that builds.",
+          "downloadURL": "https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.6/HorizonPE-1.1.6.ipa",
+          "size": 55936918,
+          "sha256": "b0abb82b3c6805dce6bc88275f1b42ad1435ac2945fd25edb5583c433fcdda46",
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "1.1.5",
+          "date": "2026-12-20",
+          "localizedDescription": "- Raised (Options > Controls > Touch > Raised): drag the hotbar, chat, scoreboard, boss bars and the rest of the HUD where you want them, then keep the layout as a profile. Each profile has its own layout, and New starts from the default one.\n- Raised can make things smaller or hide them: the scoreboard, boss bars, effects, action bar, titles, subtitles, toasts and the player list.\n- Single button mode: in the controls editor, Mode now goes Hold, Toggle, Single. A Single button acts once per touch, however long you keep your finger on it, and again only after your finger has left it and come back.\n- Swipe buttons now hold only while your finger is over them, and let go the moment it leaves. A finger that is holding Attack or walking carries on doing that while it crosses one.\n- The H and ... buttons are one item in the controls editor: move it, size it, fade it, and choose whether it shows in play or only on screens.\n- Fullbright works on servers too: Graphics > Quality > Lighting and entities.\n- Play sound on silent (top of Options > Music & Sounds) plays the game with the silent switch on.\n- The title screen shows while the game loads, not a black screen with a log.\n- 28 more mods in the Catalog can be built into the app.\n- The D-pad's middle button stays in the middle of the D-pad, and the hotbar can be as big with the D-pad as with the joystick.\n- And more: see the release on GitHub.",
+          "downloadURL": "https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.5/HorizonPE-1.1.5.ipa",
+          "size": 55808647,
+          "sha256": "fa40cfaa837111adb49d96b04fffb141acda303c63dcc9037a79202a1e81a276",
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "1.1.4",
+          "date": "2026-12-02",
+          "localizedDescription": "- On a server that sends its own resource pack, such as CubeCraft or Hypixel SkyBlock, the touch buttons lost their pictures once the pack loaded and showed plain stand-in buttons until the game was restarted. They now keep their look with a server's pack, or with any resource pack you choose.\n- Fixed for every version on December 2, with no update needed: Build on the Mods page stopped with \"KV put() limit exceeded\", and the page said a build was waiting in line while it was already being made.\n- Bridge button (Options > Controls > Touch, at the end of the top row): tap it on a block, then pull the pad back holding the crosshair button to bridge fast and safely along the game's diagonal crouch.\n- Hold Attack speed (Options > Controls > Touch): on servers such as Hypixel, holding the sword hits a steady 5 to 12 times a second. 10 to 12 is risky: a server can treat it as an auto-clicker.\n- With a shader pack, a frame cap of 60 holds 60 instead of falling to about 40.",
+          "downloadURL": "https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.4/HorizonPE-1.1.4.ipa",
+          "size": 55629460,
+          "sha256": "36c5b722c5e0c1edbcfaeb29953fdb35fa3d78875816163abc019fe128e692cb",
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "1.1.3",
+          "date": "2026-12-02",
+          "localizedDescription": "- Bridge button, for servers such as Bed Wars. Turn it on in Options > Controls > Touch; it sits at the end of the top row, out of the way of looking around. Stand on a block facing where the bridge should go, with blocks in hand, and tap it: you turn to look back and a little to one side, down at the angle bridging needs, and crouch, so you can't walk off the edge. Pull the pad back and hold the crosshair button: you walk straight along the bridge at the game's own faster diagonal crouch (about 1.8 blocks a second, against 1.3 crouching straight back), and each block goes down as you reach the edge. Swipe to look around, or tap Bridge again, to stop. It places nothing and moves you nowhere by itself.\n- Hold Attack speed (Options > Controls > Touch, under Hitbox size), for servers such as Hypixel whose fights don't use the attack cooldown of newer versions: holding the sword hits a steady 5 to 12 times a second instead of waiting for the bar. Casual is 5 to 7, Competitive 8 to 12. It works only on servers and friends' worlds you join; in your own worlds it still waits for the bar. 10 to 12 a second is risky: a server can treat it as an auto-clicker and ban you.\n- And more: see the release on GitHub.",
+          "downloadURL": "https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.3/HorizonPE-1.1.3.ipa",
+          "size": 55631339,
+          "sha256": "a77b59c5e57104786da9942788b217a5b58d91e3d4db4b4a7da39c0e3c15a490",
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSMicrophoneUsageDescription": "A native mod built into this app asked to use the microphone.",
+          "NSLocalNetworkUsageDescription": "Horizon PE finds worlds opened to LAN, plays with friends nearby and joins servers on this network.",
+          "NSPhotoLibraryAddUsageDescription": "Horizon PE saves your screenshots to Photos.",
+          "NSMotionUsageDescription": "Horizon PE aims with the phone's gyroscope when the touch layout asks for it."
+        }
+      }
+    }
+  ],
+  "news": []
+}

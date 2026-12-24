@@ -47,9 +47,9 @@ Pick one. They are the same game; each adds to the one before it.
 
 | Edition | For you if | Download |
 | --- | --- | --- |
-| **Horizon PE** | You play alone, on servers, or with friends by invite code | [**1.1.6**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.6/HorizonPE-1.1.6.ipa) |
-| **Shared Worlds** | Your group wants one world any of you can open, and voice chat in it | [**1.1.6**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.6-shared-worlds/HorizonPE-1.1.6-SharedWorlds.ipa) |
-| **Shared Worlds + Mods** | You want that, plus 15 mods ready from the first start | [**1.1.6**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.6-shared-worlds-mods/HorizonPE-1.1.6-SharedWorlds-Mods.ipa) |
+| **Horizon PE** | You play alone, on servers, or with friends by invite code | [**1.1.7**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.7/HorizonPE-1.1.7.ipa) |
+| **Shared Worlds** | Your group wants one world any of you can open, and voice chat in it | [**1.1.7**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.7-shared-worlds/HorizonPE-1.1.7-SharedWorlds.ipa) |
+| **Shared Worlds + Mods** | You want that, plus 15 mods ready from the first start | [**1.1.7**](https://github.com/shopifygav222/horizon-pocket-edition-ios/releases/download/v1.1.7-shared-worlds-mods/HorizonPE-1.1.7-SharedWorlds-Mods.ipa) |
 
 You can switch later: install another edition over the app and your worlds, settings and
 accounts stay.
@@ -58,7 +58,7 @@ accounts stay.
 
 **You need:** iOS 16 or newer, about 2 GB free, and a sideloading app
 ([SideStore](https://sidestore.io), [AltStore](https://altstore.io),
-[Sideloadly](https://sideloadly.io) or
+[Sideloadly](https://sideloadly.io), FlareStore or
 [LiveContainer](https://github.com/LiveContainer/LiveContainer)).
 
 1. Download the `.ipa` from the table above.
@@ -68,10 +68,33 @@ accounts stay.
 
 | | |
 | --- | --- |
-| **Updates** | The title screen shows a card when a new version is out. Tap **Update**. Nothing is lost |
+| **Updates** | The title screen shows a card when a new version is out: [how updating works](#updating) |
 | **Free Apple ID** | The app must be refreshed every 7 days. SideStore and AltStore do it for you |
 | **Your files** | Files app > **On My iPhone > Horizon PE**: worlds are in `saves` |
 | **Add a world, pack or skin** | Open its file with Horizon PE from Files or Safari |
+
+### Updating
+
+1. The title screen tells you when a new version is out. Tap **Update**.
+2. Pick the app you installed Horizon PE with. It only asks once.
+3. That app installs the update. Your worlds, settings and accounts stay.
+
+| You use | What to know |
+| --- | --- |
+| **SideStore, AltStore, FlareStore** | The app opens with the update ready |
+| **LiveContainer** | The link is copied for you. Tap **+**, then **Install from URL**, and paste it. When it asks, tap the name in red, not **Install as new** |
+| **Anything else** | Tap **Download the IPA** and install it like the first time |
+| **Your own mods built in** | Options > Mods > **Build** makes the new version with them |
+
+**Add Horizon PE as a source,** and your app shows new versions by itself. In the game, tap
+**Updates**, then **Add as a source**. Or add the link of your edition yourself:
+
+- Horizon PE: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe.json`
+- Shared Worlds: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe-shared-worlds.json`
+- Shared Worlds + Mods: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe-shared-worlds-mods.json`
+
+In SideStore and AltStore, open Horizon PE in the source and install it once, over the one you
+have. After that, updates show up in My Apps.
 
 ## 3. Controls
 
