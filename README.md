@@ -86,9 +86,9 @@ Your worlds, settings and accounts stay.
 | **Anything else** | **Get the IPA** downloads the update and opens the share sheet: pick your app, or **Save to Files** |
 | **Your own mods built in** | Options > Mods > **Build** makes the new version with them |
 
-**The update list.** SideStore, AltStore, FlareStore and LiveContainer can also show new versions by
-themselves. Tap **Updates** > **Add the update list** in the game, or add your edition's link as a
-source:
+**Horizon PE as a source.** SideStore, AltStore, FlareStore and LiveContainer can also show new
+versions by themselves. Tap **Updates** in the game and add it as a source from there, or add your
+edition's link yourself:
 
 - Horizon PE: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe.json`
 - Shared Worlds: `https://raw.githubusercontent.com/shopifygav222/horizon-pocket-edition-ios/main/packaging/ios/sources/horizon-pe-shared-worlds.json`

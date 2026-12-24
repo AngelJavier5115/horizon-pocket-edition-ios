@@ -212,7 +212,7 @@ fn the_update_list_goes_to_an_app_or_is_copied() {
     card.looked(Ok(None), false);
     let page = card.page().unwrap();
     assert_eq!(page.title, format!("{NAME} 1.1.6"));
-    assert_eq!(tap(&mut card, "Add the update list"), None);
+    assert_eq!(tap(&mut card, "Add as a source"), None);
     assert_eq!(
         tap(&mut card, "AltStore"),
         open(&format!("altstore://source?url={list}"))
@@ -280,7 +280,7 @@ fn the_titles_button_looks_again_and_asks_nothing_twice() {
     assert_eq!(tap(&mut card, "Look again"), Some(Do::Look));
     // Found while the card is open: it says so there, with a way out and no Tomorrow.
     card.looked(Ok(Some(release())), false);
-    assert_eq!(labels(&card), ["Update", "Update list", "Close"]);
+    assert_eq!(labels(&card), ["Update", "Add source", "Close"]);
     tap(&mut card, "Close");
     assert_eq!(card.show(), None);
     assert!(card.is_open());

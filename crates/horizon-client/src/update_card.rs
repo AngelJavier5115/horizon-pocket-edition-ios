@@ -434,7 +434,7 @@ impl Card {
             At::Sent(what, store) => self.sent(*what, *store),
             At::Missing(what, store) => missing(*what, *store),
             At::Steps(what) => self.container_steps(*what),
-            At::Copied => Page::new("The update list's link is copied")
+            At::Copied => Page::new("The source's link is copied")
                 .say("Paste it where your app adds a source or a repo. It then shows new versions of the game.")
                 .main(Press::Back, "OK"),
             At::Downloading => self.downloading(),
@@ -511,7 +511,7 @@ impl Card {
             row.push((Press::Other, "Another way"));
         }
         if !self.asked {
-            row.push((Press::List, "Update list"));
+            row.push((Press::List, "Add source"));
         }
         row.extend(away);
         page.say(&words)
@@ -536,8 +536,8 @@ impl Card {
                 );
                 match self.kind {
                     Kind::Release => page
-                        .say("The app you install the game with can tell you too, once it has the update list.")
-                        .main(Press::List, "Add the update list")
+                        .say("The app you install the game with can tell you too: add Horizon PE to it as a source.")
+                        .main(Press::List, "Add as a source")
                         .row(&[close]),
                     Kind::Mods => page
                         .say("This app has mods built in: it updates with a new build of them, in Options > Mods.")
@@ -555,7 +555,7 @@ impl Card {
             What::Release => Page::new("Which app installs the update?").say(
                 "Pick the app you installed the game with: it puts the update over it. Another one may add a second copy, without your worlds.",
             ),
-            What::List => Page::new("Which app gets the update list?").say(
+            What::List => Page::new("Add Horizon PE as a source").say(
                 "Pick the app you installed the game with. It then shows each new version, and installs it over the game.",
             ),
         };
@@ -609,7 +609,7 @@ impl Card {
                 page.say("Nothing happened? Open it again, or get the IPA and install that.")
             }
             What::List => {
-                let page = Page::new(&format!("{app} has the update list"));
+                let page = Page::new(&format!("Finish in {app}"));
                 match store {
                     Store::SideStore | Store::AltStore => page
                         .step(&format!("In {app}, add the source it shows."))
@@ -618,7 +618,7 @@ impl Card {
                             "From then on {app} shows each new version under My Apps."
                         )),
                     Store::FlareStore => page
-                        .step("In FlareStore, add the repo it shows.")
+                        .step("In FlareStore, add the source (repo) it shows.")
                         .step("Each new version shows there. Install it over the game, and your worlds stay."),
                     Store::LiveContainer => page
                         .step("In LiveContainer, add the source it shows.")
@@ -646,7 +646,7 @@ impl Card {
         let replace = self.replace();
         let page = match what {
             What::Release => Page::new("Update in LiveContainer"),
-            What::List => Page::new("The update list in LiveContainer"),
+            What::List => Page::new("Add the source in LiveContainer"),
         };
         let page = match (what, beside) {
             (What::Release, false) => page
@@ -659,7 +659,7 @@ impl Card {
                 .step(&format!("When it asks, {replace}. {STAYS}"))
                 .step("If nothing happens there, tap +, then Install from URL, and paste the link: it is copied."),
             (What::List, false) => page
-                .say("The list's link is copied.")
+                .say("The source's link is copied.")
                 .step("Tap Open LiveContainer and say yes. The game closes.")
                 .step("In LiveContainer open Sources, tap +, paste the link and tap Add Source.")
                 .step(&format!(
@@ -752,7 +752,7 @@ fn missing(what: What, store: Store) -> Page {
             .main(Press::Ipa, "Get the IPA")
             .row(&rest),
         What::List => page
-            .say("You can also copy the list's link and paste it in your app.")
+            .say("You can also copy the source's link and paste it in your app.")
             .main(Press::CopyLink, "Copy the link")
             .row(&rest),
     }

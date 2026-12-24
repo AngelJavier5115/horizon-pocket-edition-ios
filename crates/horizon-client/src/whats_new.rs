@@ -225,7 +225,7 @@ const NOTES: &[Notes] = &[
             "Updates go straight to your sideloading app: SideStore, AltStore or FlareStore.",
             "In LiveContainer, the update card copies the link and says where to paste it.",
             "Updates, a button on the title screen, looks for a new version any time.",
-            "An update list: your sideloading app can show new versions by itself.",
+            "Horizon PE is a source: your sideloading app can show new versions by itself.",
         ],
         fixed: &[
             "An app with your own mods is told to update from Options > Mods.",
