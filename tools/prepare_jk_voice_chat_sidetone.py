@@ -210,6 +210,14 @@ pub fn sidetone_volume() -> f32 {
     SIDETONE_VOLUME.load(Ordering::Relaxed) as f32 / 100.0
 }
 
+pub fn set_sidetone_enabled(enabled: bool) {
+    SIDETONE_ENABLED.store(enabled, Ordering::Release);
+}
+
+pub fn set_sidetone_volume(volume: u32) {
+    SIDETONE_VOLUME.store(volume.min(100), Ordering::Relaxed);
+}
+
 """,
     )
     replace_once(
@@ -221,7 +229,7 @@ pub fn sidetone_volume() -> f32 {
     )
     replace_once(
         ENGINE_MOD,
-        "noise_suppression_voice_mode, payload",
+        "noise_suppression_voice_mode, set_sidetone_enabled, set_sidetone_volume, payload",
         "noise_suppression_voice_mode, sidetone_enabled, sidetone_volume, payload",
     )
 
@@ -630,6 +638,7 @@ def patch_ui_and_menu() -> None:
         "            A::Gain(d) => {\n",
         """            A::Sidetone => {
                 self.settings.sidetone = !self.settings.sidetone;
+                crate::voice_chat::engine::set_sidetone_enabled(self.settings.sidetone);
                 self.save();
                 self.mic.clear_sidetone();
                 self.mic.set_sidetone_route_available(false);
@@ -637,6 +646,7 @@ def patch_ui_and_menu() -> None:
             A::SidetoneVolume(d) => {
                 self.settings.sidetone_volume =
                     (self.settings.sidetone_volume as i32 + d).clamp(0, 100) as u32;
+                crate::voice_chat::engine::set_sidetone_volume(self.settings.sidetone_volume);
                 self.save();
             }
             A::Gain(d) => {
@@ -676,8 +686,8 @@ def main() -> None:
         "mic.clear_sidetone();",
     ))
     require(SETTINGS, ("sidetone: false", "sidetone_volume: 35", '"sidetone_volume"'))
-    require(VOICE, ("SIDETONE_ENABLED", "sidetone_enabled()", "sidetone_volume()"))
-    require(ENGINE_MOD, ("sidetone_enabled", "sidetone_volume"))
+    require(VOICE, ("SIDETONE_ENABLED", "sidetone_enabled()", "sidetone_volume()", "set_sidetone_enabled", "set_sidetone_volume"))
+    require(ENGINE_MOD, ("sidetone_enabled", "sidetone_volume", "set_sidetone_enabled", "set_sidetone_volume"))
     require(AUDIO_BACKEND, (
         "struct SidetoneResampler",
         "sidetone_was_active",
