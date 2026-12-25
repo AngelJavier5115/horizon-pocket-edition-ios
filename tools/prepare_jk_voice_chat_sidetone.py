@@ -229,8 +229,8 @@ pub fn set_sidetone_volume(volume: u32) {
     )
     replace_once(
         ENGINE_MOD,
-        "noise_suppression_voice_mode, set_sidetone_enabled, set_sidetone_volume, payload",
-        "noise_suppression_voice_mode, sidetone_enabled, sidetone_volume, payload",
+        "noise_suppression_voice_mode, payload",
+        "noise_suppression_voice_mode, sidetone_enabled, sidetone_volume, set_sidetone_enabled, set_sidetone_volume, payload",
     )
 
 
