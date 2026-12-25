@@ -11,6 +11,8 @@ MIC_WORKER = ENGINE / "net/worker.rs"
 SETTINGS = ENGINE / "settings.rs"
 VOICE = ENGINE / "voice.rs"
 ENGINE_MOD = ENGINE / "mod.rs"
+I18N_DIR = ENGINE / "i18n"
+I18N_MOD = I18N_DIR / "mod.rs"
 UI_MOD = ENGINE / "ui/mod.rs"
 UI_SETTINGS = ENGINE / "ui/settings.rs"
 MENU = ENGINE / "menu.rs"
@@ -56,7 +58,8 @@ impl Default for MicQueue {
         Self { samples: Mutex::default(), ready: Condvar::new(), meter_level: AtomicU32::new((-80.0f32).to_bits()) }
     }
 }""",
-        """const SIDETONE_QUEUE_CAPACITY: usize = 16_384;
+        """// 100 ms at 48 kHz: bounds stale monitor audio.
+const SIDETONE_QUEUE_CAPACITY: usize = 4_800;
 
 pub struct MicQueue {
     pub samples: Mutex<VecDeque<f32>>,
@@ -339,8 +342,8 @@ def patch_output_backend() -> None:
     )
     replace_once(
         AUDIO_BACKEND,
-        "    let rate = config.sample_rate.0;\n    device\n        .build_output_stream(",
         "    let rate = config.sample_rate.0;\n    let mut sidetone = SidetoneResampler::new();\n"
+        "    let mut sidetone_was_active = false;\n"
         "    device\n        .build_output_stream(",
     )
 
@@ -352,14 +355,20 @@ def patch_output_backend() -> None:
                         _ => {
                             frame[0] = convert(l);
                             frame[1] = convert(r);"""
-    new_loop = """                let mut m = mixer.lock().unwrap();
+    new_loop = """                let sidetone_active = crate::voice_chat::engine::sidetone_enabled()
+                    && mic.sidetone_route_available();
+                if sidetone_active != sidetone_was_active {
+                    if !sidetone_active {
+                        sidetone.clear();
+                        mic.clear_sidetone();
+                    }
+                    sidetone_was_active = sidetone_active;
+                }
+                let mut m = mixer.lock().unwrap();
                 for frame in data.chunks_mut(channels) {
                     let [l, r] = m.sample(rate);
-                    let monitor_sample = sidetone.sample(&mic, rate);
-                    let monitor = if crate::voice_chat::engine::sidetone_enabled()
-                        && mic.sidetone_route_available()
-                    {
-                        monitor_sample
+                    let monitor = if sidetone_active {
+                        sidetone.sample(&mic, rate)
                     } else {
                         0.0
                     };
@@ -379,6 +388,12 @@ def patch_output_backend() -> None:
 impl SidetoneResampler {
     fn new() -> Self {
         Self { phase: 0.0, previous: 0.0, next: 0.0 }
+    }
+
+    fn clear(&mut self) {
+        self.phase = 0.0;
+        self.previous = 0.0;
+        self.next = 0.0;
     }
 
     fn sample(&mut self, mic: &MicQueue, rate: u32) -> f32 {
@@ -406,6 +421,11 @@ impl SidetoneResampler {
 def patch_ios_route_guard() -> None:
     replace_once(
         AUDIO_SESSION,
+        "    use std::sync::OnceLock;\n    use std::time::Instant;",
+        "    use std::sync::{Mutex, OnceLock};\n    use std::time::{Duration, Instant};",
+    )
+    replace_once(
+        AUDIO_SESSION,
         "/// Snapshot of the iOS recording session at the moment voice chat asks for input.",
         """/// True only while every active output is a known headphone-style route.
 pub fn sidetone_output_available() -> bool {
@@ -420,8 +440,24 @@ pub fn sidetone_output_available() -> bool {
     replace_once(
         AUDIO_SESSION,
         "    /// Read live AVAudioSession state immediately before CPAL enumerates RemoteIO.",
-        """    /// A speaker or receiver route is deliberately rejected to prevent acoustic feedback.
+        """    /// Cache the route briefly; this runs on the voice worker, never the audio callback.
+    /// The short expiry bounds how long an unplugged headphone route can remain trusted.
     pub fn sidetone_output_available() -> bool {
+        static CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(None));
+        let now = Instant::now();
+        let mut cached = cache.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some((checked_at, available)) = *cached {
+            if now.duration_since(checked_at) < Duration::from_millis(100) {
+                return available;
+            }
+        }
+        let available = query_sidetone_output_available();
+        *cached = Some((now, available));
+        available
+    }
+
+    fn query_sidetone_output_available() -> bool {
         let session: Option<Retained<AnyObject>> =
             unsafe { msg_send![class!(AVAudioSession), sharedInstance] };
         let Some(session) = session else { return false; };
@@ -454,6 +490,48 @@ pub fn sidetone_output_available() -> bool {
     )
 
 
+
+def patch_i18n() -> None:
+    fields = (
+        "    pub sidetone: &'static str,\n"
+        "    pub sidetone_title: &'static str,\n"
+        "    pub sidetone_toggle: &'static str,\n"
+        "    pub sidetone_volume_title: &'static str,\n"
+        "    pub sidetone_volume: &'static str,\n"
+        "    pub sidetone_only_while_transmitting: &'static str,\n"
+        "    pub sidetone_connect_headphones: &'static str,\n"
+    )
+    replace_once(I18N_MOD, "    pub speakers: &'static str,\n",
+                 "    pub speakers: &'static str,\n" + fields)
+    translations = {
+        "de_de": ["Mithörfunktion","Mikrofon-Mithören","Monitor","Separate Lautstärke","Mithörlautstärke","Du hörst dich nur beim Senden.","Schließe Kopfhörer an, um sie zu aktivieren."],
+        "en_us": ["Sidetone","Microphone sidetone","Monitor","Independent volume","Sidetone volume","You hear it only while transmitting.","Connect headphones to enable it."],
+        "es_es": ["Autoescucha","Autoescucha del micrófono","Monitor","Volumen independiente","Volumen de autoescucha","Solo se escucha mientras transmites.","Conecta audífonos para activarla."],
+        "fr_fr": ["Retour micro","Retour du microphone","Moniteur","Volume indépendant","Volume du retour micro","Tu ne t'entends que pendant l'émission.","Branche un casque pour l'activer."],
+        "it_it": ["Ritorno micro","Monitoraggio del microfono","Monitor","Volume indipendente","Volume del ritorno micro","Ti senti solo mentre trasmetti.","Collega le cuffie per attivarlo."],
+        "pl_pl": ["Odsłuch mikrofonu","Odsłuch mikrofonu","Monitor","Osobna głośność","Głośność odsłuchu","Słyszysz siebie tylko podczas nadawania.","Podłącz słuchawki, aby go włączyć."],
+        "pt_br": ["Retorno de voz","Retorno do microfone","Monitor","Volume independente","Volume do retorno","Você só se ouve enquanto transmite.","Conecte fones de ouvido para ativar."],
+        "ru_ru": ["Мониторинг микрофона","Мониторинг микрофона","Монитор","Отдельная громкость","Громкость мониторинга","Вы слышите себя только во время передачи.","Подключите наушники, чтобы включить функцию."],
+        "uk_ua": ["Моніторинг мікрофона","Моніторинг мікрофона","Монітор","Окрема гучність","Гучність моніторингу","Ви чуєте себе лише під час передавання.","Під’єднайте навушники, щоб увімкнути функцію."],
+        "zh_cn": ["麦克风返听","麦克风返听","监听","独立音量","返听音量","仅在你发言时才能听到自己的声音。","连接耳机后即可启用。"],
+    }
+    names = ("sidetone", "sidetone_title", "sidetone_toggle", "sidetone_volume_title",
+             "sidetone_volume", "sidetone_only_while_transmitting",
+             "sidetone_connect_headphones")
+    for language, values in translations.items():
+        path = I18N_DIR / f"{language}.rs"
+        source = path.read_text(encoding="utf-8")
+        if "    sidetone:" in source:
+            continue
+        lines = source.splitlines(keepends=True)
+        anchors = [i for i, line in enumerate(lines) if line.startswith("    speakers:")]
+        if len(anchors) != 1 or len(values) != len(names):
+            raise SystemExit(f"{path.relative_to(ROOT)}: invalid locale insertion point")
+        addition = "".join(f'    {name}: "{value}",\n' for name, value in zip(names, values))
+        lines.insert(anchors[0] + 1, addition)
+        path.write_text("".join(lines), encoding="utf-8")
+
+
 def patch_ui_and_menu() -> None:
     replace_once(UI_MOD, "    Gain(i32),\n", "    Gain(i32),\n    Sidetone,\n    SidetoneVolume(i32),\n")
     replace_once(UI_MOD, "    Volumes,\n", "    Volumes,\n    Sidetone,\n")
@@ -466,7 +544,7 @@ def patch_ui_and_menu() -> None:
         UI_MOD,
         "            Screen::Volumes => strings().player_volumes,\n            Screen::Main => strings().voice_chat,\n",
         "            Screen::Volumes => strings().player_volumes,\n"
-        "            Screen::Sidetone => \"Autoescucha\",\n"
+        "            Screen::Sidetone => strings().sidetone,\n"
         "            Screen::Main => strings().voice_chat,\n",
     )
     replace_once(
@@ -497,7 +575,7 @@ def patch_ui_and_menu() -> None:
         );
         out.button(
             [ix + iw * 0.50, y + if compact { 53.0 } else { 55.0 }, iw * 0.50, 12.0],
-            "Autoescucha",
+            strings().sidetone,
             Action::Open(super::Screen::Sidetone),
             None,
         );
@@ -520,26 +598,26 @@ def patch_ui_and_menu() -> None:
         let ix = x + 8.0;
         let iw = w - 16.0;
         let mut y = top;
-        out.settings_card([x, y, w, 44.0], "Autoescucha del micrófono");
+        out.settings_card([x, y, w, 44.0], strings().sidetone_title);
         out.button(
             [ix, y + 21.0, iw, 14.0],
-            &format!("Monitor: {}", if view.settings.sidetone { strings().on } else { strings().off }),
+            &format!("{}: {}", strings().sidetone_toggle, if view.settings.sidetone { strings().on } else { strings().off }),
             Action::Sidetone,
             Some(view.settings.sidetone),
         );
         y += 51.0;
-        out.settings_card([x, y, w, 48.0], "Volumen independiente");
+        out.settings_card([x, y, w, 48.0], strings().sidetone_volume_title);
         out.stepper(
             [ix, y + 23.0],
             iw,
-            "Volumen de autoescucha",
+            strings().sidetone_volume,
             &format!("{}%", view.settings.sidetone_volume),
             Action::SidetoneVolume(-5),
             Action::SidetoneVolume(5),
         );
         y += 55.0;
-        out.text("Solo se escucha mientras transmites.", [ix, y], INK_SOFT);
-        out.text("Conecta audífonos para activarlo.", [ix, y + 13.0], INK_FAINT);
+        out.text(strings().sidetone_only_while_transmitting, [ix, y], INK_SOFT);
+        out.text(strings().sidetone_connect_headphones, [ix, y + 13.0], INK_FAINT);
     }
 
     /// The open device list: a dark popup under its picker with the OS
@@ -567,6 +645,9 @@ def patch_ui_and_menu() -> None:
 
 def main() -> None:
     required = (ENGINE, NATIVE_AUDIO, MIC_WORKER, SETTINGS, VOICE, ENGINE_MOD,
+                I18N_MOD, *(I18N_DIR / f"{language}.rs" for language in (
+                    "de_de", "en_us", "es_es", "fr_fr", "it_it",
+                    "pl_pl", "pt_br", "ru_ru", "uk_ua", "zh_cn")),
                 UI_MOD, UI_SETTINGS, MENU, AUDIO_BACKEND, AUDIO_SESSION)
     missing = [str(path.relative_to(ROOT)) for path in required if not path.exists()]
     if missing:
@@ -577,6 +658,7 @@ def main() -> None:
     patch_microphone_worker()
     patch_output_backend()
     patch_ios_route_guard()
+    patch_i18n()
     patch_ui_and_menu()
 
     require(NATIVE_AUDIO, (
@@ -597,14 +679,21 @@ def main() -> None:
     require(ENGINE_MOD, ("sidetone_enabled", "sidetone_volume"))
     require(AUDIO_BACKEND, (
         "struct SidetoneResampler",
+        "sidetone_was_active",
+        "sidetone.clear();",
         "mic.sidetone_route_available()",
         "crate::voice_chat::engine::sidetone_enabled()",
     ))
     require(AUDIO_SESSION, (
         "pub fn sidetone_output_available() -> bool",
+        "Duration::from_millis(100)",
+        "query_sidetone_output_available()",
         '"Headphones" | "BluetoothA2DP" | "BluetoothHFP" | "BluetoothLE" | "USBAudio"',
     ))
-    require(UI_MOD, ("Screen::Sidetone", "SidetoneVolume(i32)"))
+    require(I18N_MOD, ("pub sidetone: &'static str", "pub sidetone_connect_headphones: &'static str"))
+    for language in ("de_de", "en_us", "es_es", "fr_fr", "it_it", "pl_pl", "pt_br", "ru_ru", "uk_ua", "zh_cn"):
+        require(I18N_DIR / f"{language}.rs", ("sidetone_connect_headphones:", "sidetone_only_while_transmitting:"))
+    require(UI_MOD, ("Screen::Sidetone", "SidetoneVolume(i32)", "strings().sidetone"))
     require(UI_SETTINGS, ("pub(super) fn draw_sidetone", "Action::SidetoneVolume(5)"))
     require(MENU, ("A::Sidetone =>", "A::SidetoneVolume(d)"))
     print("JK Voice Chat sidetone calibration path prepared and statically checked.", flush=True)
