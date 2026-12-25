@@ -57,6 +57,7 @@ jobs:
           command: |
             source "$BASH_ENV"
             python3 tools/prepare_jk_voice_chat.py --finish
+            python3 tools/prepare_jk_voice_chat_sidetone.py
             generated_audio="crates/horizon-client/src/game/network/remote/voicechat_audio.rs"
             test -f "$generated_audio" || { echo "JK Voice Chat CPAL backend was not generated"; exit 1; }
             grep -q 'request_microphone_permission()' "$generated_audio" || {
@@ -181,6 +182,30 @@ jobs:
             }
             grep -q 'NoiseSuppression' crates/horizon-client/src/voice_chat/engine/ui/mod.rs || {
               echo "RNNoise toggle is missing from the voice settings UI"
+              exit 1
+            }
+            grep -q 'sidetone_samples: Box' crates/horizon-client/src/voice_chat/engine/audio/native.rs || {
+              echo "Bounded sidetone queue is missing"
+              exit 1
+            }
+            grep -q 'mic.push_sidetone(' crates/horizon-client/src/voice_chat/engine/net/worker.rs || {
+              echo "Post-RNNoise sidetone tap is missing"
+              exit 1
+            }
+            grep -q 'sidetone_output_available()' crates/horizon-gamecontroller/src/audio_session.rs || {
+              echo "Headphone-only route check is missing"
+              exit 1
+            }
+            grep -q 'struct SidetoneResampler' "$generated_audio" || {
+              echo "Sidetone output resampler is missing"
+              exit 1
+            }
+            grep -q 'mic.sidetone_route_available()' "$generated_audio" || {
+              echo "Sidetone output is not gated by the headphone route"
+              exit 1
+            }
+            grep -q 'Screen::Sidetone' crates/horizon-client/src/voice_chat/engine/ui/mod.rs || {
+              echo "Sidetone calibration screen is missing"
               exit 1
             }
       - run:
