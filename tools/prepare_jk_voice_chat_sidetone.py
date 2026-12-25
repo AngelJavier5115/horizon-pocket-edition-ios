@@ -342,6 +342,7 @@ def patch_output_backend() -> None:
     )
     replace_once(
         AUDIO_BACKEND,
+        "    let rate = config.sample_rate.0;\n    device\n        .build_output_stream(",
         "    let rate = config.sample_rate.0;\n    let mut sidetone = SidetoneResampler::new();\n"
         "    let mut sidetone_was_active = false;\n"
         "    device\n        .build_output_stream(",
