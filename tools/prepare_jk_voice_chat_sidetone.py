@@ -654,6 +654,81 @@ def patch_ui_and_menu() -> None:
     )
 
 
+def patch_sidetone_diagnostics() -> None:
+    # Expose monotonic queue counters so the in-game screen shows where audio stops.
+    replace_once(
+        NATIVE_AUDIO,
+        """    pub fn sidetone_route_available(&self) -> bool {
+        self.sidetone_route_available.load(Ordering::Acquire)
+    }
+""",
+        """    pub fn sidetone_route_available(&self) -> bool {
+        self.sidetone_route_available.load(Ordering::Acquire)
+    }
+    pub fn sidetone_diagnostics(&self) -> (bool, usize, usize, usize) {
+        let write = self.sidetone_write.load(Ordering::Acquire);
+        let read = self.sidetone_read.load(Ordering::Acquire);
+        (
+            self.sidetone_route_available(),
+            write.wrapping_sub(read).min(self.sidetone_samples.len()),
+            write,
+            read,
+        )
+    }
+""",
+    )
+    replace_once(
+        UI_MOD,
+        "    pub volume_sources: Vec<VolumeRow>,\n",
+        "    pub volume_sources: Vec<VolumeRow>,\n"
+        "    pub sidetone_diagnostics: (bool, usize, usize, usize),\n",
+    )
+    replace_once(
+        MENU,
+        """            volume_sources: if screen == ui::Screen::Volumes {
+                self.volume_sources()
+            } else {
+                Vec::new()
+            },
+""",
+        """            volume_sources: if screen == ui::Screen::Volumes {
+                self.volume_sources()
+            } else {
+                Vec::new()
+            },
+            sidetone_diagnostics: self.mic.sidetone_diagnostics(),
+""",
+    )
+    replace_once(
+        UI_SETTINGS,
+        """        out.text(strings().sidetone_only_while_transmitting, [ix, y], INK_SOFT);
+        out.text(strings().sidetone_connect_headphones, [ix, y + 13.0], INK_FAINT);
+""",
+        """        out.text(strings().sidetone_only_while_transmitting, [ix, y], INK_SOFT);
+        out.text(strings().sidetone_connect_headphones, [ix, y + 13.0], INK_FAINT);
+        let (route, queued, written, read) = view.sidetone_diagnostics;
+        out.text(
+            &format!("Ruta: {}", if route { "OK" } else { "NO" }),
+            [ix, y + 29.0],
+            INK_SOFT,
+        );
+        out.text(
+            &format!("Cola: {queued} | Entrada: {written} | Salida: {read}"),
+            [ix, y + 42.0],
+            INK_FAINT,
+        );
+        out.text(
+            &format!("Micrófono: {:.0} dB", view.level_db),
+            [ix, y + 55.0],
+            INK_FAINT,
+        );
+""",
+    )
+    require(NATIVE_AUDIO, ("pub fn sidetone_diagnostics(&self)",))
+    require(UI_MOD, ("pub sidetone_diagnostics: (bool, usize, usize, usize)",))
+    require(MENU, ("sidetone_diagnostics: self.mic.sidetone_diagnostics()",))
+    require(UI_SETTINGS, ("Ruta: {}", "Cola: {queued} | Entrada: {written} | Salida: {read}", "Micrófono: {:.0} dB"))
+
 def main() -> None:
     required = (ENGINE, NATIVE_AUDIO, MIC_WORKER, SETTINGS, VOICE, ENGINE_MOD,
                 I18N_MOD, *(I18N_DIR / f"{language}.rs" for language in (
@@ -671,6 +746,7 @@ def main() -> None:
     patch_ios_route_guard()
     patch_i18n()
     patch_ui_and_menu()
+    patch_sidetone_diagnostics()
 
     require(NATIVE_AUDIO, (
         "sidetone_samples: Box<[AtomicU32]>",
@@ -707,6 +783,7 @@ def main() -> None:
     require(UI_MOD, ("Screen::Sidetone", "SidetoneVolume(i32)", "strings().sidetone"))
     require(UI_SETTINGS, ("pub(super) fn draw_sidetone", "Action::SidetoneVolume(5)"))
     require(MENU, ("A::Sidetone =>", "A::SidetoneVolume(d)"))
+    require(UI_MOD, ("pub sidetone_diagnostics: (bool, usize, usize, usize)",))
     print("JK Voice Chat sidetone calibration path prepared and statically checked.", flush=True)
 
 
