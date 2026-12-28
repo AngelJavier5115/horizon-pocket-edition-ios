@@ -15,7 +15,9 @@ I18N_DIR = ENGINE / "i18n"
 I18N_MOD = I18N_DIR / "mod.rs"
 UI_MOD = ENGINE / "ui/mod.rs"
 UI_SETTINGS = ENGINE / "ui/settings.rs"
+UI_WIDGETS = ENGINE / "ui/widgets.rs"
 MENU = ENGINE / "menu.rs"
+TOUCH = ROOT / "crates/horizon-client/src/game/starling/touch/mod.rs"
 AUDIO_BACKEND = ROOT / "crates/horizon-client/src/game/network/remote/voicechat_audio.rs"
 AUDIO_SESSION = ROOT / "crates/horizon-gamecontroller/src/audio_session.rs"
 
@@ -69,6 +71,8 @@ pub struct MicQueue {
     sidetone_read: AtomicUsize,
     sidetone_write: AtomicUsize,
     sidetone_route_available: AtomicBool,
+    sidetone_output_callbacks: AtomicUsize,
+    sidetone_output_active: AtomicBool,
 }
 
 impl Default for MicQueue {
@@ -82,6 +86,8 @@ impl Default for MicQueue {
             sidetone_read: AtomicUsize::new(0),
             sidetone_write: AtomicUsize::new(0),
             sidetone_route_available: AtomicBool::new(false),
+            sidetone_output_callbacks: AtomicUsize::new(0),
+            sidetone_output_active: AtomicBool::new(false),
         }
     }
 }""",
@@ -95,6 +101,16 @@ impl Default for MicQueue {
     }
     pub fn sidetone_route_available(&self) -> bool {
         self.sidetone_route_available.load(Ordering::Acquire)
+    }
+    pub fn note_sidetone_output_callback(&self, active: bool) {
+        self.sidetone_output_callbacks.fetch_add(1, Ordering::Relaxed);
+        self.sidetone_output_active.store(active, Ordering::Release);
+    }
+    pub fn sidetone_output_state(&self) -> (usize, bool) {
+        (
+            self.sidetone_output_callbacks.load(Ordering::Relaxed),
+            self.sidetone_output_active.load(Ordering::Acquire),
+        )
     }
     pub fn push_sidetone(&self, samples: &[i16], volume: f32) {
         let capacity = self.sidetone_samples.len();
@@ -366,6 +382,7 @@ def patch_output_backend() -> None:
                             frame[1] = convert(r);"""
     new_loop = """                let sidetone_active = crate::voice_chat::engine::sidetone_enabled()
                     && mic.sidetone_route_available();
+                mic.note_sidetone_output_callback(sidetone_active);
                 if sidetone_active != sidetone_was_active {
                     if !sidetone_active {
                         sidetone.clear();
@@ -607,14 +624,14 @@ def patch_ui_and_menu() -> None:
         let ix = x + 8.0;
         let iw = w - 16.0;
         let mut y = top;
-        out.settings_card([x, y, w, 44.0], strings().sidetone_title);
+        out.settings_card([x, y, w, 58.0], strings().sidetone_title);
         out.button(
             [ix, y + 21.0, iw, 14.0],
             &format!("{}: {}", strings().sidetone_toggle, if view.settings.sidetone { strings().on } else { strings().off }),
             Action::Sidetone,
             Some(view.settings.sidetone),
         );
-        y += 51.0;
+        y += 65.0;
         out.settings_card([x, y, w, 48.0], strings().sidetone_volume_title);
         out.stepper(
             [ix, y + 23.0],
@@ -665,14 +682,17 @@ def patch_sidetone_diagnostics() -> None:
         """    pub fn sidetone_route_available(&self) -> bool {
         self.sidetone_route_available.load(Ordering::Acquire)
     }
-    pub fn sidetone_diagnostics(&self) -> (bool, usize, usize, usize) {
+    pub fn sidetone_diagnostics(&self) -> (bool, usize, usize, usize, usize, bool) {
         let write = self.sidetone_write.load(Ordering::Acquire);
         let read = self.sidetone_read.load(Ordering::Acquire);
+        let (callbacks, active) = self.sidetone_output_state();
         (
             self.sidetone_route_available(),
             write.wrapping_sub(read).min(self.sidetone_samples.len()),
             write,
             read,
+            callbacks,
+            active,
         )
     }
 """,
@@ -681,7 +701,7 @@ def patch_sidetone_diagnostics() -> None:
         UI_MOD,
         "    pub volume_sources: Vec<VolumeRow>,\n",
         "    pub volume_sources: Vec<VolumeRow>,\n"
-        "    pub sidetone_diagnostics: (bool, usize, usize, usize),\n",
+        "    pub sidetone_diagnostics: (bool, usize, usize, usize, usize, bool),\n",
     )
     replace_once(
         MENU,
@@ -706,20 +726,15 @@ def patch_sidetone_diagnostics() -> None:
 """,
         """        out.text(strings().sidetone_only_while_transmitting, [ix, y], INK_SOFT);
         out.text(strings().sidetone_connect_headphones, [ix, y + 13.0], INK_FAINT);
-        let (route, queued, written, read) = view.sidetone_diagnostics;
+        let (route, queued, written, read, callbacks, active) = view.sidetone_diagnostics;
         out.text(
-            &format!("Ruta: {}", if route { "OK" } else { "NO" }),
+            &format!("Ruta: {} | Cola: {queued}", if route { "OK" } else { "NO" }),
             [ix, y + 29.0],
             INK_SOFT,
         );
         out.text(
-            &format!("Cola: {queued} | Entrada: {written} | Salida: {read}"),
+            &format!("Mic: {:.0} dB | Callback: {callbacks} | Mezcla: {}", view.level_db, if active { "SI" } else { "NO" }),
             [ix, y + 42.0],
-            INK_FAINT,
-        );
-        out.text(
-            &format!("Micrófono: {:.0} dB", view.level_db),
-            [ix, y + 55.0],
             INK_FAINT,
         );
 """,
@@ -727,14 +742,66 @@ def patch_sidetone_diagnostics() -> None:
     require(NATIVE_AUDIO, ("pub fn sidetone_diagnostics(&self)",))
     require(UI_MOD, ("pub sidetone_diagnostics: (bool, usize, usize, usize)",))
     require(MENU, ("sidetone_diagnostics: self.mic.sidetone_diagnostics()",))
-    require(UI_SETTINGS, ("Ruta: {}", "Cola: {queued} | Entrada: {written} | Salida: {read}", "Micrófono: {:.0} dB"))
+    require(UI_SETTINGS, ("Ruta: {} | Cola: {queued}", "Callback: {callbacks} | Mezcla: {}", "Mic: {:.0} dB"))
+
+def patch_keyboard_integration() -> None:
+    # Report the focused custom field to Horizon's iOS touch/IME bridge.
+    replace_once(
+        UI_WIDGETS,
+        """        self.text_sh(
+            &format!("{text}{caret}"),
+            [x + 3.0, y + (h - 8.0) / 2.0],
+            rgb,
+        );
+        self.widgets.push(Widget { rect, action });""",
+        """        self.text_sh(
+            &format!("{text}{caret}"),
+            [x + 3.0, y + (h - 8.0) / 2.0],
+            rgb,
+        );
+        self.widgets.push(Widget { rect, action });
+        if focus {
+            horizon_client::preedit::report_field(rect);
+        }""",
+    )
+    replace_once(
+        MENU,
+        """pub fn menu_is_open() -> bool {
+    voice().menu.open
+}""",
+        """pub fn menu_is_open() -> bool {
+    voice().menu.open
+}
+
+pub fn menu_typing() -> bool {
+    let v = voice();
+    v.menu.open && v.menu.typing()
+}""",
+    )
+    replace_once(
+        ENGINE_MOD,
+        "menu_sync, menu_take_close, take_ui_click,",
+        "menu_sync, menu_take_close, menu_typing, take_ui_click,",
+    )
+    replace_once(
+        TOUCH,
+        """        } else if self.mod_screen_typing() {""",
+        """        } else if self.screen == Screen::Mod && crate::voice_chat::engine::menu_typing() {
+            Some("mod")
+        } else if self.mod_screen_typing() {""",
+    )
+    require(UI_WIDGETS, ("horizon_client::preedit::report_field(rect)",))
+    require(MENU, ("pub fn menu_typing() -> bool",))
+    require(ENGINE_MOD, ("menu_typing,",))
+    require(TOUCH, ('crate::voice_chat::engine::menu_typing()', 'Some("mod")'))
+
 
 def main() -> None:
     required = (ENGINE, NATIVE_AUDIO, MIC_WORKER, SETTINGS, VOICE, ENGINE_MOD,
                 I18N_MOD, *(I18N_DIR / f"{language}.rs" for language in (
                     "de_de", "en_us", "es_es", "fr_fr", "it_it",
                     "pl_pl", "pt_br", "ru_ru", "uk_ua", "zh_cn")),
-                UI_MOD, UI_SETTINGS, MENU, AUDIO_BACKEND, AUDIO_SESSION)
+                UI_MOD, UI_SETTINGS, UI_WIDGETS, MENU, TOUCH, AUDIO_BACKEND, AUDIO_SESSION)
     missing = [str(path.relative_to(ROOT)) for path in required if not path.exists()]
     if missing:
         raise SystemExit("Run tools/prepare_jk_voice_chat.py --finish first; missing: " + ", ".join(missing))
@@ -747,6 +814,7 @@ def main() -> None:
     patch_i18n()
     patch_ui_and_menu()
     patch_sidetone_diagnostics()
+    patch_keyboard_integration()
 
     require(NATIVE_AUDIO, (
         "sidetone_samples: Box<[AtomicU32]>",
