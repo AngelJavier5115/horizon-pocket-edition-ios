@@ -688,9 +688,6 @@ def patch_sidetone_diagnostics() -> None:
             self.sidetone_output_active.load(Ordering::Acquire),
         )
     }
-    pub fn sidetone_route_available(&self) -> bool {
-        self.sidetone_route_available.load(Ordering::Acquire)
-    }
     pub fn sidetone_diagnostics(&self) -> (bool, usize, usize, usize, usize, bool) {
         let write = self.sidetone_write.load(Ordering::Acquire);
         let read = self.sidetone_read.load(Ordering::Acquire);
