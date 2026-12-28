@@ -63,6 +63,11 @@ impl Default for MicQueue {
         """// 100 ms at 48 kHz: bounds stale monitor audio.
 const SIDETONE_QUEUE_CAPACITY: usize = 4_800;
 
+// Global output-callback telemetry: the callback may hold a different Arc
+// than the menu's MicQueue during an audio-device restart.
+static SIDETONE_OUTPUT_CALLBACKS_GLOBAL: AtomicUsize = AtomicUsize::new(0);
+static SIDETONE_OUTPUT_ACTIVE_GLOBAL: AtomicBool = AtomicBool::new(false);
+
 pub struct MicQueue {
     pub samples: Mutex<VecDeque<f32>>,
     pub ready: Condvar,
@@ -105,11 +110,13 @@ impl Default for MicQueue {
     pub fn note_sidetone_output_callback(&self, active: bool) {
         self.sidetone_output_callbacks.fetch_add(1, Ordering::Relaxed);
         self.sidetone_output_active.store(active, Ordering::Release);
+        SIDETONE_OUTPUT_CALLBACKS_GLOBAL.fetch_add(1, Ordering::Relaxed);
+        SIDETONE_OUTPUT_ACTIVE_GLOBAL.store(active, Ordering::Release);
     }
     pub fn sidetone_output_state(&self) -> (usize, bool) {
         (
-            self.sidetone_output_callbacks.load(Ordering::Relaxed),
-            self.sidetone_output_active.load(Ordering::Acquire),
+            SIDETONE_OUTPUT_CALLBACKS_GLOBAL.load(Ordering::Relaxed),
+            SIDETONE_OUTPUT_ACTIVE_GLOBAL.load(Ordering::Acquire),
         )
     }
     pub fn push_sidetone(&self, samples: &[i16], volume: f32) {
@@ -745,7 +752,11 @@ def patch_sidetone_diagnostics() -> None:
         );
 """,
     )
-    require(NATIVE_AUDIO, ("pub fn sidetone_diagnostics(&self)",))
+    require(NATIVE_AUDIO, (
+        "pub fn sidetone_diagnostics(&self)",
+        "SIDETONE_OUTPUT_CALLBACKS_GLOBAL",
+        "SIDETONE_OUTPUT_ACTIVE_GLOBAL",
+    ))
     require(UI_MOD, ("pub sidetone_diagnostics: (bool, usize, usize, usize, usize, bool)",))
     require(MENU, ("sidetone_diagnostics: self.mic.sidetone_diagnostics()",))
     require(UI_SETTINGS, ("Ruta: {} | Cola: {queued}", "Callback: {callbacks} | Mezcla: {}", "Mic: {:.0} dB"))
