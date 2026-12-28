@@ -682,7 +682,13 @@ def patch_sidetone_diagnostics() -> None:
         )
     }
 """,
-        """    pub fn sidetone_route_available(&self) -> bool {
+        """    pub fn sidetone_output_state(&self) -> (usize, bool) {
+        (
+            self.sidetone_output_callbacks.load(Ordering::Relaxed),
+            self.sidetone_output_active.load(Ordering::Acquire),
+        )
+    }
+    pub fn sidetone_route_available(&self) -> bool {
         self.sidetone_route_available.load(Ordering::Acquire)
     }
     pub fn sidetone_diagnostics(&self) -> (bool, usize, usize, usize, usize, bool) {
