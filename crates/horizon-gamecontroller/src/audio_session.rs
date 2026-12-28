@@ -290,8 +290,19 @@ mod ios {
         };
         let category = NSString::from_str("AVAudioSessionCategoryPlayAndRecord");
         // MixWithOthers (1), AllowBluetooth (4), DefaultToSpeaker (8).
-        // This is the same recording-capable session setup used by CPAL's iOS example,
-        // with mixing retained so game audio does not interrupt other apps.
+        // Avoid setting an already-correct active category again: Apple's
+        // AVAudioSession applies setCategory immediately and performs a route
+        // change. Reconfiguring it after CPAL has started RemoteIO can strand
+        // the output AudioUnit while the microphone stream still opens.
+        let current_category: Retained<NSString> =
+            unsafe { msg_send![&*session, category] };
+        let current_options: usize =
+            unsafe { msg_send![&*session, categoryOptions] };
+        if current_category.to_string() == "AVAudioSessionCategoryPlayAndRecord"
+            && current_options == 13
+        {
+            return true;
+        }
         unsafe {
             msg_send![
                 &*session,
