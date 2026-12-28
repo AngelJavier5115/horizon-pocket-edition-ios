@@ -684,15 +684,15 @@ def patch_sidetone_diagnostics() -> None:
         NATIVE_AUDIO,
         """    pub fn sidetone_output_state(&self) -> (usize, bool) {
         (
-            self.sidetone_output_callbacks.load(Ordering::Relaxed),
-            self.sidetone_output_active.load(Ordering::Acquire),
+            SIDETONE_OUTPUT_CALLBACKS_GLOBAL.load(Ordering::Relaxed),
+            SIDETONE_OUTPUT_ACTIVE_GLOBAL.load(Ordering::Acquire),
         )
     }
 """,
         """    pub fn sidetone_output_state(&self) -> (usize, bool) {
         (
-            self.sidetone_output_callbacks.load(Ordering::Relaxed),
-            self.sidetone_output_active.load(Ordering::Acquire),
+            SIDETONE_OUTPUT_CALLBACKS_GLOBAL.load(Ordering::Relaxed),
+            SIDETONE_OUTPUT_ACTIVE_GLOBAL.load(Ordering::Acquire),
         )
     }
     pub fn sidetone_diagnostics(&self) -> (bool, usize, usize, usize, usize, bool) {
