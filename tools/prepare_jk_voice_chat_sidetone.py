@@ -729,7 +729,7 @@ def patch_sidetone_diagnostics() -> None:
 """,
         """        out.text(strings().sidetone_only_while_transmitting, [ix, y], INK_SOFT);
         out.text(strings().sidetone_connect_headphones, [ix, y + 13.0], INK_FAINT);
-        let (route, queued, written, read, callbacks, active) = view.sidetone_diagnostics;
+        let (route, queued, _written, _read, callbacks, active) = view.sidetone_diagnostics;
         out.text(
             &format!("Ruta: {} | Cola: {queued}", if route { "OK" } else { "NO" }),
             [ix, y + 29.0],
@@ -819,6 +819,7 @@ def main() -> None:
     patch_sidetone_diagnostics()
     patch_keyboard_integration()
 
+    require(AUDIO_BACKEND, ("mic.note_sidetone_output_callback(sidetone_active)",))
     require(NATIVE_AUDIO, (
         "sidetone_samples: Box<[AtomicU32]>",
         "pub fn push_sidetone(&self, samples: &[i16], volume: f32)",
@@ -854,7 +855,7 @@ def main() -> None:
     require(UI_MOD, ("Screen::Sidetone", "SidetoneVolume(i32)", "strings().sidetone"))
     require(UI_SETTINGS, ("pub(super) fn draw_sidetone", "Action::SidetoneVolume(5)"))
     require(MENU, ("A::Sidetone =>", "A::SidetoneVolume(d)"))
-    require(UI_MOD, ("pub sidetone_diagnostics: (bool, usize, usize, usize)",))
+    require(UI_MOD, ("pub sidetone_diagnostics: (bool, usize, usize, usize, usize, bool)",))
     print("JK Voice Chat sidetone calibration path prepared and statically checked.", flush=True)
 
 
