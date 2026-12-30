@@ -424,17 +424,26 @@ struct Decode {
 }
 /// Give a channel waiting on its sound the decoded samples and start it, as
 /// the buffer future attaching and playing the source. A source stopped or
-/// released meanwhile stays so.
+/// released meanwhile stays so. A failed load is terminal too: stop the channel
+/// so the sound engine can reclaim its channel-pool slot.
 fn attach(mixer: &Mutex<Mixer>, channel: ChannelId, samples: Samples, looping: bool) {
-    if let Some(samples) = samples
-        && let Ok(mut m) = mixer.lock()
-        && let Some(c) = m.channels.get_mut(&channel)
-        && c.state == State::Initial
-    {
-        c.samples = Some(samples);
-        c.position = 0.0;
-        c.state = State::Playing;
-        c.looping |= looping;
+    let Ok(mut m) = mixer.lock() else {
+        return;
+    };
+    let Some(c) = m.channels.get_mut(&channel) else {
+        return;
+    };
+    if c.state != State::Initial {
+        return;
+    }
+    match samples {
+        Some(samples) => {
+            c.samples = Some(samples);
+            c.position = 0.0;
+            c.state = State::Playing;
+            c.looping |= looping;
+        }
+        None => c.state = State::Stopped,
     }
 }
 /// The open output stream. A build without the `audio` feature (the server build, which must not
@@ -2386,6 +2395,24 @@ impl Sounds for Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_sound_load_releases_its_waiting_channel() {
+        let source = ResourceSource::indexed(Default::default());
+        let mut audio = Audio::silent(&source);
+        let channel = audio.backend.create(false).expect("channel");
+
+        // A failed static or streamed decode completes with no samples.
+        attach(&audio.backend.mixer, channel, None, false);
+
+        let mut stopped = Vec::new();
+        audio.backend.filter_stopped(&[(1, channel)], &mut stopped);
+        assert_eq!(
+            stopped,
+            [1],
+            "failed loads must be visible to SoundEngine's channel reclamation"
+        );
+    }
 
     /// A run of backend errors close together is a dead stream; one or two, or errors far apart,
     /// are hiccups.
