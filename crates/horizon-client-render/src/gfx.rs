@@ -3862,7 +3862,6 @@ impl Renderer {
         let matching_previous = previous.filter(|renderer| {
             renderer.sprite_texture_key == sprite_texture_key
         });
-        let reused_texture_arrays = matching_previous.is_some();
         if let Some(previous) = matching_previous {
             log::info!(
                 "Horizon renderer: reusing unchanged block texture arrays ({} colour arrays, {} LabPBR arrays)",
@@ -3880,43 +3879,43 @@ impl Renderer {
             prepared
                 .pbr
                 .map(|(normals, specular, levels, map_layers, size)| {
-                let layer_bytes = normals.len() / map_layers as usize;
-                (0..map_layers.div_ceil(split))
-                    .map(|array| {
-                        let first = array * split;
-                        let used = (map_layers - first).min(split);
-                        let count = array_layers(used, gl);
-                        [("LabPBR normals", &normals), ("LabPBR specular", &specular)].map(
-                            |(label, data)| {
-                                let start = first as usize * layer_bytes;
-                                let mut data =
-                                    data[start..start + used as usize * layer_bytes].to_vec();
-                                data.resize(layer_bytes * count as usize, 0);
-                                device.create_texture_with_data(
-                                    &queue,
-                                    &wgpu::TextureDescriptor {
-                                        label: Some(label),
-                                        size: wgpu::Extent3d {
-                                            width: size,
-                                            height: size,
-                                            depth_or_array_layers: count,
+                    let layer_bytes = normals.len() / map_layers as usize;
+                    (0..map_layers.div_ceil(split))
+                        .map(|array| {
+                            let first = array * split;
+                            let used = (map_layers - first).min(split);
+                            let count = array_layers(used, gl);
+                            [("LabPBR normals", &normals), ("LabPBR specular", &specular)].map(
+                                |(label, data)| {
+                                    let start = first as usize * layer_bytes;
+                                    let mut data =
+                                        data[start..start + used as usize * layer_bytes].to_vec();
+                                    data.resize(layer_bytes * count as usize, 0);
+                                    device.create_texture_with_data(
+                                        &queue,
+                                        &wgpu::TextureDescriptor {
+                                            label: Some(label),
+                                            size: wgpu::Extent3d {
+                                                width: size,
+                                                height: size,
+                                                depth_or_array_layers: count,
+                                            },
+                                            mip_level_count: levels,
+                                            sample_count: 1,
+                                            dimension: wgpu::TextureDimension::D2,
+                                            format: wgpu::TextureFormat::Rgba8Unorm,
+                                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                                | wgpu::TextureUsages::COPY_SRC
+                                                | wgpu::TextureUsages::COPY_DST,
+                                            view_formats: &[],
                                         },
-                                        mip_level_count: levels,
-                                        sample_count: 1,
-                                        dimension: wgpu::TextureDimension::D2,
-                                        format: wgpu::TextureFormat::Rgba8Unorm,
-                                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                                            | wgpu::TextureUsages::COPY_SRC
-                                            | wgpu::TextureUsages::COPY_DST,
-                                        view_formats: &[],
-                                    },
-                                    wgpu::util::TextureDataOrder::LayerMajor,
-                                    &data,
-                                )
-                            },
-                        )
-                    })
-                    .collect()
+                                        wgpu::util::TextureDataOrder::LayerMajor,
+                                        &data,
+                                    )
+                                },
+                            )
+                        })
+                        .collect()
                 })
         };
         let sprite_textures: Vec<wgpu::Texture> = if let Some(previous) = matching_previous {
@@ -3925,36 +3924,36 @@ impl Renderer {
             prepared
                 .sprites
                 .into_iter()
-            .enumerate()
-            .map(|(array, (mut mips, levels))| {
-                let first = array as u32 * split;
-                let used = layers.saturating_sub(first).clamp(1, split);
-                let count = array_layers(used, gl);
-                // The extra layers are empty.
-                mips.resize(mips.len() / used as usize * count as usize, 0);
-                device.create_texture_with_data(
-                    &queue,
-                    &wgpu::TextureDescriptor {
-                        label: Some("Block sprites"),
-                        size: wgpu::Extent3d {
-                            width: sprite_size,
-                            height: sprite_size,
-                            depth_or_array_layers: count,
+                .enumerate()
+                .map(|(array, (mut mips, levels))| {
+                    let first = array as u32 * split;
+                    let used = layers.saturating_sub(first).clamp(1, split);
+                    let count = array_layers(used, gl);
+                    // The extra layers are empty.
+                    mips.resize(mips.len() / used as usize * count as usize, 0);
+                    device.create_texture_with_data(
+                        &queue,
+                        &wgpu::TextureDescriptor {
+                            label: Some("Block sprites"),
+                            size: wgpu::Extent3d {
+                                width: sprite_size,
+                                height: sprite_size,
+                                depth_or_array_layers: count,
+                            },
+                            mip_level_count: levels,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_DST
+                                // Shader packs' atlas copies them (pack_atlas.rs).
+                                | wgpu::TextureUsages::COPY_SRC
+                                | wgpu::TextureUsages::STORAGE_BINDING,
+                            view_formats: &[],
                         },
-                        mip_level_count: levels,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::COPY_DST
-                            // Shader packs' atlas copies them (pack_atlas.rs).
-                            | wgpu::TextureUsages::COPY_SRC
-                            | wgpu::TextureUsages::STORAGE_BINDING,
-                        view_formats: &[],
-                    },
-                    wgpu::util::TextureDataOrder::LayerMajor,
-                    &mips,
-                )
+                        wgpu::util::TextureDataOrder::LayerMajor,
+                        &mips,
+                    )
                 })
                 .collect()
         };
