@@ -1494,6 +1494,8 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     /// Resource-pack normal/specular maps, split like the colour sprite arrays.
     pbr_maps: Option<Vec<[wgpu::Texture; 2]>>,
+    /// Content identity of the sprite and LabPBR texture arrays, for safe reload reuse.
+    sprite_texture_key: [u8; 32],
     lightmap: wgpu::Texture,
     /// The block sprites, `sprite_split` layers per array (the first is
     /// `sprites` in terrain.wgsl, the others `sprites_1`...).
@@ -2082,6 +2084,78 @@ impl PreparedTextures {
         self.split = split;
         self
     }
+}
+
+/// Content identity for the GPU block-texture arrays. This includes the generated mip chains,
+/// LabPBR maps, forcefield source, mipmap settings and animated sprite content. A matching key
+/// means the previous renderer's texture arrays can be shared without carrying stale animation
+/// frames into a changed resource pack.
+fn block_texture_cache_key(
+    prepared: &PreparedTextures,
+    sprite_size: u32,
+    sprite_minimum_size: u32,
+    layers: u32,
+    sprite_mips: &[crate::mipmap::Settings],
+    animations: &[SpriteAnimation],
+) -> [u8; 32] {
+    use sha2::Digest;
+
+    let mut hash = sha2::Sha256::new();
+    hash.update(b"horizon-block-texture-cache-v1");
+    hash.update(sprite_size.to_le_bytes());
+    hash.update(sprite_minimum_size.to_le_bytes());
+    hash.update(layers.to_le_bytes());
+    hash.update(prepared.split.to_le_bytes());
+
+    hash.update((prepared.sprites.len() as u64).to_le_bytes());
+    for (mips, levels) in &prepared.sprites {
+        hash.update(levels.to_le_bytes());
+        hash.update((mips.len() as u64).to_le_bytes());
+        hash.update(mips);
+    }
+
+    hash.update((prepared.forcefield.0.len() as u64).to_le_bytes());
+    hash.update(prepared.forcefield.1.to_le_bytes());
+    hash.update(&prepared.forcefield.0);
+
+    match &prepared.pbr {
+        Some((normals, specular, levels, map_layers, size)) => {
+            hash.update([1]);
+            hash.update(levels.to_le_bytes());
+            hash.update(map_layers.to_le_bytes());
+            hash.update(size.to_le_bytes());
+            hash.update((normals.len() as u64).to_le_bytes());
+            hash.update(normals);
+            hash.update((specular.len() as u64).to_le_bytes());
+            hash.update(specular);
+        }
+        None => hash.update([0]),
+    }
+
+    hash.update((sprite_mips.len() as u64).to_le_bytes());
+    for setting in sprite_mips {
+        hash.update(setting.native_size.to_le_bytes());
+        hash.update([match setting.strategy {
+            crate::mipmap::Strategy::Auto => 0,
+            crate::mipmap::Strategy::Mean => 1,
+            crate::mipmap::Strategy::Cutout => 2,
+            crate::mipmap::Strategy::StrictCutout => 3,
+            crate::mipmap::Strategy::DarkCutout => 4,
+        }]);
+        hash.update(setting.alpha_cutoff_bias.to_bits().to_le_bytes());
+        hash.update([
+            u8::from(setting.has_transparent),
+            u8::from(setting.item),
+            u8::from(setting.dither_cutouts),
+        ]);
+    }
+
+    hash.update((animations.len() as u64).to_le_bytes());
+    for animation in animations {
+        animation.update_texture_cache_hash(&mut hash);
+    }
+
+    hash.finalize().into()
 }
 
 /// One black frame on a surface just configured.
@@ -3015,6 +3089,10 @@ impl Renderer {
         // (as an offscreen renderer never would).
         // So is one made on the loading screen's device, whose surface the loading screen keeps
         // drawing on until the handover (`adopt_surface`).
+        // Texture handles can only be shared when the replacement inherits the previous
+        // renderer's live device. A loading-screen device or a lost device needs fresh arrays.
+        let can_reuse_previous_textures =
+            boot.is_none() && previous.is_some_and(|renderer| !renderer.device_lost());
         let waits_for_window = !offscreen
             && (boot.is_some()
                 || previous
@@ -3777,87 +3855,112 @@ impl Renderer {
                 split,
             ),
         };
-        let mut mip_levels = 1;
+        let sprite_texture_key = block_texture_cache_key(
+            &prepared,
+            sprite_size,
+            sprite_minimum_size,
+            layers,
+            sprite_mips,
+            animations,
+        );
+        let matching_previous = previous.filter(|renderer| {
+            can_reuse_previous_textures && renderer.sprite_texture_key == sprite_texture_key
+        });
+        if let Some(previous) = matching_previous {
+            log::info!(
+                "Horizon renderer: reusing unchanged block texture arrays ({} colour arrays, {} LabPBR arrays)",
+                previous.sprite_textures.len(),
+                previous.pbr_maps.as_ref().map_or(0, Vec::len),
+            );
+        }
+        let mip_levels = prepared.sprites.first().map_or(1, |(_, levels)| *levels);
         let gl = adapter.get_info().backend == wgpu::Backend::Gl;
         // Keep every colour layer's companion, split by the same device limit. Native
         // material stages read the first array; terrain packs stitch all of them.
-        let pbr_maps = prepared
-            .pbr
-            .map(|(normals, specular, levels, map_layers, size)| {
-                let layer_bytes = normals.len() / map_layers as usize;
-                (0..map_layers.div_ceil(split))
-                    .map(|array| {
-                        let first = array * split;
-                        let used = (map_layers - first).min(split);
-                        let count = array_layers(used, gl);
-                        [("LabPBR normals", &normals), ("LabPBR specular", &specular)].map(
-                            |(label, data)| {
-                                let start = first as usize * layer_bytes;
-                                let mut data =
-                                    data[start..start + used as usize * layer_bytes].to_vec();
-                                data.resize(layer_bytes * count as usize, 0);
-                                device.create_texture_with_data(
-                                    &queue,
-                                    &wgpu::TextureDescriptor {
-                                        label: Some(label),
-                                        size: wgpu::Extent3d {
-                                            width: size,
-                                            height: size,
-                                            depth_or_array_layers: count,
+        let pbr_maps = if let Some(previous) = matching_previous {
+            previous.pbr_maps.clone()
+        } else {
+            prepared
+                .pbr
+                .map(|(normals, specular, levels, map_layers, size)| {
+                    let layer_bytes = normals.len() / map_layers as usize;
+                    (0..map_layers.div_ceil(split))
+                        .map(|array| {
+                            let first = array * split;
+                            let used = (map_layers - first).min(split);
+                            let count = array_layers(used, gl);
+                            [("LabPBR normals", &normals), ("LabPBR specular", &specular)].map(
+                                |(label, data)| {
+                                    let start = first as usize * layer_bytes;
+                                    let mut data =
+                                        data[start..start + used as usize * layer_bytes].to_vec();
+                                    data.resize(layer_bytes * count as usize, 0);
+                                    device.create_texture_with_data(
+                                        &queue,
+                                        &wgpu::TextureDescriptor {
+                                            label: Some(label),
+                                            size: wgpu::Extent3d {
+                                                width: size,
+                                                height: size,
+                                                depth_or_array_layers: count,
+                                            },
+                                            mip_level_count: levels,
+                                            sample_count: 1,
+                                            dimension: wgpu::TextureDimension::D2,
+                                            format: wgpu::TextureFormat::Rgba8Unorm,
+                                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                                | wgpu::TextureUsages::COPY_SRC
+                                                | wgpu::TextureUsages::COPY_DST,
+                                            view_formats: &[],
                                         },
-                                        mip_level_count: levels,
-                                        sample_count: 1,
-                                        dimension: wgpu::TextureDimension::D2,
-                                        format: wgpu::TextureFormat::Rgba8Unorm,
-                                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                                            | wgpu::TextureUsages::COPY_SRC
-                                            | wgpu::TextureUsages::COPY_DST,
-                                        view_formats: &[],
-                                    },
-                                    wgpu::util::TextureDataOrder::LayerMajor,
-                                    &data,
-                                )
+                                        wgpu::util::TextureDataOrder::LayerMajor,
+                                        &data,
+                                    )
+                                },
+                            )
+                        })
+                        .collect()
+                })
+        };
+        let sprite_textures: Vec<wgpu::Texture> = if let Some(previous) = matching_previous {
+            previous.sprite_textures.clone()
+        } else {
+            prepared
+                .sprites
+                .into_iter()
+                .enumerate()
+                .map(|(array, (mut mips, levels))| {
+                    let first = array as u32 * split;
+                    let used = layers.saturating_sub(first).clamp(1, split);
+                    let count = array_layers(used, gl);
+                    // The extra layers are empty.
+                    mips.resize(mips.len() / used as usize * count as usize, 0);
+                    device.create_texture_with_data(
+                        &queue,
+                        &wgpu::TextureDescriptor {
+                            label: Some("Block sprites"),
+                            size: wgpu::Extent3d {
+                                width: sprite_size,
+                                height: sprite_size,
+                                depth_or_array_layers: count,
                             },
-                        )
-                    })
-                    .collect()
-            });
-        let sprite_textures: Vec<wgpu::Texture> = prepared
-            .sprites
-            .into_iter()
-            .enumerate()
-            .map(|(array, (mut mips, levels))| {
-                let first = array as u32 * split;
-                let used = layers.saturating_sub(first).clamp(1, split);
-                let count = array_layers(used, gl);
-                // The extra layers are empty.
-                mips.resize(mips.len() / used as usize * count as usize, 0);
-                mip_levels = levels;
-                device.create_texture_with_data(
-                    &queue,
-                    &wgpu::TextureDescriptor {
-                        label: Some("Block sprites"),
-                        size: wgpu::Extent3d {
-                            width: sprite_size,
-                            height: sprite_size,
-                            depth_or_array_layers: count,
+                            mip_level_count: levels,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_DST
+                                // Shader packs' atlas copies them (pack_atlas.rs).
+                                | wgpu::TextureUsages::COPY_SRC
+                                | wgpu::TextureUsages::STORAGE_BINDING,
+                            view_formats: &[],
                         },
-                        mip_level_count: levels,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::COPY_DST
-                            // Shader packs' atlas copies them (pack_atlas.rs).
-                            | wgpu::TextureUsages::COPY_SRC
-                            | wgpu::TextureUsages::STORAGE_BINDING,
-                        view_formats: &[],
-                    },
-                    wgpu::util::TextureDataOrder::LayerMajor,
-                    &mips,
-                )
-            })
-            .collect();
+                        wgpu::util::TextureDataOrder::LayerMajor,
+                        &mips,
+                    )
+                })
+                .collect()
+        };
         let material_animations = animations
             .iter()
             .filter(|a| a.has_materials())
@@ -5540,6 +5643,7 @@ impl Renderer {
             terrain_model_sampler,
             globals,
             pbr_maps,
+            sprite_texture_key,
             lightmap,
             sprite_textures,
             sprite_unused,
@@ -13459,6 +13563,58 @@ mod frame_policy_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn block_texture_cache_key_tracks_pixels_and_layout() {
+        use super::*;
+
+        fn prepared(first: u8) -> PreparedTextures {
+            PreparedTextures {
+                sprites: vec![(vec![first, 2, 3, 4], 1)],
+                split: 512,
+                forcefield: (vec![8, 7, 6, 5], 3),
+                pbr: Some((vec![1, 2], vec![3, 4], 2, 1, 2)),
+            }
+        }
+
+        let settings = [crate::mipmap::Settings {
+            native_size: 64,
+            strategy: crate::mipmap::Strategy::Cutout,
+            alpha_cutoff_bias: 0.25,
+            has_transparent: true,
+            item: false,
+            dither_cutouts: true,
+        }];
+        let base = prepared(1);
+        let key = block_texture_cache_key(&base, 64, 16, 1, &settings, &[]);
+        assert_eq!(
+            key,
+            block_texture_cache_key(&base, 64, 16, 1, &settings, &[])
+        );
+
+        let changed_pixels = prepared(9);
+        assert_ne!(
+            key,
+            block_texture_cache_key(&changed_pixels, 64, 16, 1, &settings, &[])
+        );
+        assert_ne!(
+            key,
+            block_texture_cache_key(&base, 32, 16, 1, &settings, &[])
+        );
+        assert_ne!(
+            key,
+            block_texture_cache_key(&base, 64, 16, 2, &settings, &[])
+        );
+
+        let changed_settings = [crate::mipmap::Settings {
+            alpha_cutoff_bias: 0.5,
+            ..settings[0]
+        }];
+        assert_ne!(
+            key,
+            block_texture_cache_key(&base, 64, 16, 1, &changed_settings, &[])
+        );
+    }
+
     #[test]
     fn taa_culling_covers_jittered_view_edges_but_still_rejects_behind_the_camera() {
         use super::*;

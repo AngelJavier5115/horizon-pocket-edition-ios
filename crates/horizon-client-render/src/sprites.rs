@@ -27,6 +27,44 @@ impl SpriteAnimation {
     pub(crate) fn has_materials(&self) -> bool {
         self.materials.iter().any(Option::is_some)
     }
+    /// Feed every source input that can change an animated layer into the block-atlas cache key.
+    pub(crate) fn update_texture_cache_hash(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+
+        hash.update(self.layer.to_le_bytes());
+        hash.update((self.frames.len() as u64).to_le_bytes());
+        for frame in self.frames.iter() {
+            hash.update((frame.len() as u64).to_le_bytes());
+            hash.update(frame);
+        }
+        for materials in &self.materials {
+            match materials {
+                Some(frames) => {
+                    hash.update([1]);
+                    hash.update((frames.len() as u64).to_le_bytes());
+                    for frame in frames.iter() {
+                        hash.update((frame.len() as u64).to_le_bytes());
+                        hash.update(frame);
+                    }
+                }
+                None => hash.update([0]),
+            }
+        }
+        hash.update((self.clip.sequence().len() as u64).to_le_bytes());
+        for (frame, duration) in self.clip.sequence() {
+            hash.update(frame.to_le_bytes());
+            hash.update(duration.to_le_bytes());
+        }
+        hash.update(self.clip.duration().to_le_bytes());
+        hash.update([u8::from(self.clip.interpolates())]);
+        match self.clip.mode() {
+            Some(mode) => {
+                hash.update([1]);
+                hash.update(format!("{mode:?}").as_bytes());
+            }
+            None => hash.update([0]),
+        }
+    }
     /// Material categories follow the selected colour frame, without colour interpolation.
     pub(crate) fn material_pixels(&self, kind: usize, tick: u64) -> Option<&[u8]> {
         let frames = self.materials[kind].as_ref()?;
@@ -1704,5 +1742,72 @@ mod tests {
         let stepped = test_clip(16, 0, r#"{"frametime":4}"#);
         assert_eq!(stepped.blend(1), blend(0, 0, 0));
         assert_eq!(stepped.blend(5), blend(1, 1, 0));
+    }
+}
+#[cfg(test)]
+mod texture_cache_hash_tests {
+    use super::*;
+    use sha2::Digest;
+
+    fn animation(
+        frames: Vec<Vec<u8>>,
+        material_frames: Option<Vec<Vec<u8>>>,
+        metadata: &str,
+    ) -> SpriteAnimation {
+        let clip = AnimationMetadata::from_json(metadata)
+            .unwrap()
+            .clip(frames.len() as u32)
+            .unwrap()
+            .unwrap();
+        SpriteAnimation {
+            layer: 7,
+            frames: Arc::new(frames),
+            clip: Arc::new(clip),
+            materials: [material_frames.map(Arc::new), None],
+        }
+    }
+
+    fn fingerprint(animation: &SpriteAnimation) -> [u8; 32] {
+        let mut hash = sha2::Sha256::new();
+        animation.update_texture_cache_hash(&mut hash);
+        hash.finalize().into()
+    }
+
+    #[test]
+    fn animated_sprite_fingerprint_tracks_colour_material_and_clip_inputs() {
+        let frames = vec![vec![1, 2, 3, 4], vec![5, 6, 7, 8]];
+        let materials = Some(vec![vec![9, 10, 11, 12], vec![13, 14, 15, 16]]);
+        let metadata = r#"{"frames":[{"index":0,"time":1},{"index":1,"time":2}]}"#;
+        let base = animation(frames.clone(), materials.clone(), metadata);
+
+        assert_eq!(fingerprint(&base), fingerprint(&animation(
+            frames.clone(),
+            materials.clone(),
+            metadata,
+        )));
+        assert_ne!(
+            fingerprint(&base),
+            fingerprint(&animation(
+                vec![vec![1, 2, 3, 4], vec![5, 6, 7, 9]],
+                materials.clone(),
+                metadata,
+            )),
+        );
+        assert_ne!(
+            fingerprint(&base),
+            fingerprint(&animation(
+                frames.clone(),
+                Some(vec![vec![9, 10, 11, 12], vec![13, 14, 15, 17]]),
+                metadata,
+            )),
+        );
+        assert_ne!(
+            fingerprint(&base),
+            fingerprint(&animation(
+                frames,
+                materials,
+                r#"{"frames":[{"index":0,"time":1},{"index":1,"time":3}]}"#,
+            )),
+        );
     }
 }
