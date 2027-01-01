@@ -339,6 +339,33 @@ jobs:
                         raise SystemExit('The IPA inside the ZIP does not contain JK Voice Chat')
             print(f'Validated outer ZIP with one IPA: {archive} ({archive.stat().st_size} bytes)')
             PY
+      - run:
+          name: Create clearly labeled Atlas cache experimental IPA artifact
+          command: |
+            python3 - "$CIRCLE_SHA1" <<'PY'
+            from pathlib import Path
+            import sys, zipfile
+
+            revision = sys.argv[1]
+            if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision.lower()):
+                raise SystemExit(f"Unexpected CircleCI commit SHA: {revision!r}")
+            source = Path("HorizonPE-1.1.7-JK-Voice-Chat-1.0.3.ipa")
+            if not source.is_file():
+                raise SystemExit(f"Missing built IPA: {source}")
+            name = f"HorizonPE-1.1.7-Atlas-Cache-Experimental-{revision[:12]}.ipa"
+            archive = Path("HorizonPE-1.1.7-Atlas-Cache-Experimental.zip")
+            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as outer:
+                outer.write(source, arcname=name)
+            with zipfile.ZipFile(archive) as outer:
+                if outer.testzip() is not None or outer.namelist() != [name]:
+                    raise SystemExit("Atlas cache artifact ZIP is corrupt or contains unexpected files")
+                with zipfile.ZipFile(outer.open(name)) as ipa:
+                    if "Payload/HorizonPE.app/Info.plist" not in ipa.namelist():
+                        raise SystemExit("Atlas cache artifact does not contain a valid IPA")
+            print(f"Validated experimental artifact for commit {revision}: {archive}")
+      - store_artifacts:
+          path: HorizonPE-1.1.7-Atlas-Cache-Experimental.zip
+          destination: HorizonPE-1.1.7-Atlas-Cache-Experimental.zip
       - save_cache:
           key: cargo-jk-ios-v1-{{ arch }}-{{ checksum "Cargo.lock" }}
           paths:
@@ -359,3 +386,11 @@ workflows:
           filters:
             branches:
               only: jk-voice-chat-ipa
+  atlas-cache-experimental-ipa:
+    jobs:
+      - build-jk-voice-chat-ipa:
+          filters:
+            branches:
+              only:
+                - ci/circleci-atlas-cache-ipa
+                - exp/ios-pack-reload-atlas-cache
