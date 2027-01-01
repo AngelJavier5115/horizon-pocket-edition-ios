@@ -1744,3 +1744,70 @@ mod tests {
         assert_eq!(stepped.blend(5), blend(1, 1, 0));
     }
 }
+#[cfg(test)]
+mod texture_cache_hash_tests {
+    use super::*;
+    use sha2::Digest;
+
+    fn animation(
+        frames: Vec<Vec<u8>>,
+        material_frames: Option<Vec<Vec<u8>>>,
+        metadata: &str,
+    ) -> SpriteAnimation {
+        let clip = AnimationMetadata::from_json(metadata)
+            .unwrap()
+            .clip(frames.len() as u32)
+            .unwrap()
+            .unwrap();
+        SpriteAnimation {
+            layer: 7,
+            frames: Arc::new(frames),
+            clip: Arc::new(clip),
+            materials: [material_frames.map(Arc::new), None],
+        }
+    }
+
+    fn fingerprint(animation: &SpriteAnimation) -> [u8; 32] {
+        let mut hash = sha2::Sha256::new();
+        animation.update_texture_cache_hash(&mut hash);
+        hash.finalize().into()
+    }
+
+    #[test]
+    fn animated_sprite_fingerprint_tracks_colour_material_and_clip_inputs() {
+        let frames = vec![vec![1, 2, 3, 4], vec![5, 6, 7, 8]];
+        let materials = Some(vec![vec![9, 10, 11, 12], vec![13, 14, 15, 16]]);
+        let metadata = r#"{"frames":[{"index":0,"time":1},{"index":1,"time":2}]}"#;
+        let base = animation(frames.clone(), materials.clone(), metadata);
+
+        assert_eq!(fingerprint(&base), fingerprint(&animation(
+            frames.clone(),
+            materials.clone(),
+            metadata,
+        )));
+        assert_ne!(
+            fingerprint(&base),
+            fingerprint(&animation(
+                vec![vec![1, 2, 3, 4], vec![5, 6, 7, 9]],
+                materials.clone(),
+                metadata,
+            )),
+        );
+        assert_ne!(
+            fingerprint(&base),
+            fingerprint(&animation(
+                frames.clone(),
+                Some(vec![vec![9, 10, 11, 12], vec![13, 14, 15, 17]]),
+                metadata,
+            )),
+        );
+        assert_ne!(
+            fingerprint(&base),
+            fingerprint(&animation(
+                frames,
+                materials,
+                r#"{"frames":[{"index":0,"time":1},{"index":1,"time":3}]}"#,
+            )),
+        );
+    }
+}
