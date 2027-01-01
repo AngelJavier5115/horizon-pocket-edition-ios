@@ -3089,6 +3089,10 @@ impl Renderer {
         // (as an offscreen renderer never would).
         // So is one made on the loading screen's device, whose surface the loading screen keeps
         // drawing on until the handover (`adopt_surface`).
+        // Texture handles can only be shared when the replacement inherits the previous
+        // renderer's live device. A loading-screen device or a lost device needs fresh arrays.
+        let can_reuse_previous_textures =
+            boot.is_none() && previous.is_some_and(|renderer| !renderer.device_lost());
         let waits_for_window = !offscreen
             && (boot.is_some()
                 || previous
@@ -3860,7 +3864,7 @@ impl Renderer {
             animations,
         );
         let matching_previous = previous.filter(|renderer| {
-            renderer.sprite_texture_key == sprite_texture_key
+            can_reuse_previous_textures && renderer.sprite_texture_key == sprite_texture_key
         });
         if let Some(previous) = matching_previous {
             log::info!(
