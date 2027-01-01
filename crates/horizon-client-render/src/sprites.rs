@@ -27,6 +27,44 @@ impl SpriteAnimation {
     pub(crate) fn has_materials(&self) -> bool {
         self.materials.iter().any(Option::is_some)
     }
+    /// Feed every source input that can change an animated layer into the block-atlas cache key.
+    pub(crate) fn update_texture_cache_hash(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+
+        hash.update(self.layer.to_le_bytes());
+        hash.update((self.frames.len() as u64).to_le_bytes());
+        for frame in self.frames.iter() {
+            hash.update((frame.len() as u64).to_le_bytes());
+            hash.update(frame);
+        }
+        for materials in &self.materials {
+            match materials {
+                Some(frames) => {
+                    hash.update([1]);
+                    hash.update((frames.len() as u64).to_le_bytes());
+                    for frame in frames.iter() {
+                        hash.update((frame.len() as u64).to_le_bytes());
+                        hash.update(frame);
+                    }
+                }
+                None => hash.update([0]),
+            }
+        }
+        hash.update((self.clip.sequence().len() as u64).to_le_bytes());
+        for (frame, duration) in self.clip.sequence() {
+            hash.update(frame.to_le_bytes());
+            hash.update(duration.to_le_bytes());
+        }
+        hash.update(self.clip.duration().to_le_bytes());
+        hash.update([u8::from(self.clip.interpolates())]);
+        match self.clip.mode() {
+            Some(mode) => {
+                hash.update([1]);
+                hash.update(format!("{mode:?}").as_bytes());
+            }
+            None => hash.update([0]),
+        }
+    }
     /// Material categories follow the selected colour frame, without colour interpolation.
     pub(crate) fn material_pixels(&self, kind: usize, tick: u64) -> Option<&[u8]> {
         let frames = self.materials[kind].as_ref()?;
