@@ -1,0 +1,62 @@
+name: iOS Atlas Cache · focused validation
+run-name: Atlas cache validation · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-atlas-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HORIZON_TELEMETRY_URL: "off"
+  CARGO_TERM_COLOR: never
+  IOS_TARGET: aarch64-apple-ios
+
+jobs:
+  focused-validation:
+    name: Format, targeted tests, and iOS compile
+    runs-on: macos-26
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check the Apple toolchain
+        run: bash tools/ci/ios-toolchain.sh
+
+      - name: Install Rust and the focused validation components
+        run: |
+          bash tools/ci/rustup_install.sh --profile minimal --component rustfmt --target "$IOS_TARGET"
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios-atlas-cache-focused
+          cache-on-failure: true
+
+      - name: Check Rust formatting
+        run: |
+          cargo fmt --all -- --check
+          find crates/horizon-client/src/game -name '*.rs' -print0 | \
+            xargs -0 rustfmt --edition 2024 --config skip_children=true --check
+
+      - name: Test the block texture cache fingerprint
+        run: |
+          cargo test -p horizon-client-render --lib block_texture_cache_key_tracks_pixels_and_layout
+
+      - name: Test animated texture cache fingerprinting
+        run: |
+          cargo test -p horizon-client-render --lib animated_sprite_fingerprint_tracks_colour_material_and_clip_inputs
+
+      - name: Compile the iOS game for device
+        run: |
+          cargo build --release --keep-going --target "$IOS_TARGET" -p horizon-ios-game
