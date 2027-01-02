@@ -342,7 +342,7 @@ jobs:
       - run:
           name: Create clearly labeled Atlas cache experimental IPA artifact
           command: |
-            python3 - "$CIRCLE_SHA1" <<'PY'
+            python3 - "$CIRCLE_SHA1" \<<'PY'
             from pathlib import Path
             import sys, zipfile
 
@@ -363,6 +363,7 @@ jobs:
                     if "Payload/HorizonPE.app/Info.plist" not in ipa.namelist():
                         raise SystemExit("Atlas cache artifact does not contain a valid IPA")
             print(f"Validated experimental artifact for commit {revision}: {archive}")
+            PY
       - store_artifacts:
           path: HorizonPE-1.1.7-Atlas-Cache-Experimental.zip
           destination: HorizonPE-1.1.7-Atlas-Cache-Experimental.zip
