@@ -72,17 +72,29 @@ pub(super) fn stage_client_reload(
     listeners: mod_api::ClientListenerRegistry,
     entering: mod_api::__private::ModPhase,
 ) -> Result<Vec<PreparedClientReload>, ReloadStageError> {
+    let started = std::time::Instant::now();
+    eprintln!("horizon-diag client_reload stage start");
     let phase = mod_api::__private::PhaseOwner::scope(entering);
     let _reload = phase.reloading().expect("client listener prepare");
     let pack = DataPack::from_source("vanilla".into(), root.clone());
-    let ordered = listeners.finish().map_err(ReloadStageError::Order)?;
-    prepare_listeners(
-        ordered,
-        "client_reload_prepare",
-        |_| None,
-        |id, converter| ClientReloadContext::new(reload_files("assets", &[&pack], id, converter)),
-        ClientReloadListener::prepare,
-    )
+    let result = listeners
+        .finish()
+        .map_err(ReloadStageError::Order)
+        .and_then(|ordered| {
+            prepare_listeners(
+                ordered,
+                "client_reload_prepare",
+                |_| None,
+                |id, converter| ClientReloadContext::new(reload_files("assets", &[&pack], id, converter)),
+                ClientReloadListener::prepare,
+            )
+        });
+    eprintln!(
+        "horizon-diag client_reload stage end elapsed_ms={} ok={}",
+        started.elapsed().as_millis(),
+        result.is_ok()
+    );
+    result
 }
 
 /// Applies the prepared listeners in order on the game-owning thread, after
@@ -92,8 +104,14 @@ pub(super) fn apply_client_reload(
     phase: &mod_api::__private::PhaseOwner,
     prepared: Vec<PreparedClientReload>,
 ) {
+    let started = std::time::Instant::now();
+    eprintln!("horizon-diag client_reload apply start count={}", prepared.len());
     let _reload = phase
         .reloading()
         .expect("client apply on its owning thread");
     apply_listeners(prepared, "client_reload_apply", |()| {});
+    eprintln!(
+        "horizon-diag client_reload apply end elapsed_ms={}",
+        started.elapsed().as_millis()
+    );
 }
